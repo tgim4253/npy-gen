@@ -3,7 +3,9 @@ import type { MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { Store } from "@tauri-apps/plugin-store";
+import { check } from "@tauri-apps/plugin-updater";
 import type {
   BoundaryFunction,
   DirectionMode,
@@ -136,6 +138,27 @@ export default function App() {
       cancel.current = true;
     };
   }, [loadPresets]);
+
+  useEffect(() => {
+    if (import.meta.env.DEV) return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const update = await check();
+        if (!update || cancelled) return;
+        await update.downloadAndInstall();
+        if (!cancelled) {
+          await relaunch();
+        }
+      } catch (error) {
+        console.warn("Updater check failed", error);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const requestPreview = useCallback(
     async (seedOverride?: number | null) => {
