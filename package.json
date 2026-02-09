@@ -1,6 +1,6 @@
 {
   "name": "npy-generator",
-  "version": "0.1.0",
+  "version": "0.1.9",
   "private": true,
   "packageManager": "pnpm@10.13.1",
   "type": "module",
