@@ -872,25 +872,6 @@ fn sample_base_center(
     }
 }
 
-fn jitter_center(
-    center: Point,
-    rng: &mut StdRng,
-    max_offset: f32,
-    image_size: ImageSize,
-    extent: f32,
-) -> Point {
-    let (min_x, max_x) =
-        clamp_range(extent, image_size.width as f32 - 1.0 - extent);
-    let (min_y, max_y) =
-        clamp_range(extent, image_size.height as f32 - 1.0 - extent);
-    let jitter_x = rng.gen_range(-max_offset..=max_offset);
-    let jitter_y = rng.gen_range(-max_offset..=max_offset);
-    Point {
-        x: clamp_value(center.x + jitter_x, min_x, max_x),
-        y: clamp_value(center.y + jitter_y, min_y, max_y),
-    }
-}
-
 fn jitter_center_range(
     center: Point,
     rng: &mut StdRng,
