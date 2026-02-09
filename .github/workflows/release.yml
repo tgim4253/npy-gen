@@ -46,7 +46,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build + publish
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -55,8 +55,13 @@ jobs:
           projectPath: apps/desktop
           tauriScript: pnpm --filter @npy/desktop tauri
           args: ${{ matrix.args }}
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           tagName: v__VERSION__
           releaseName: "NPY Generator v__VERSION__"
           releaseDraft: false
           prerelease: false
+      - name: Debug bundle outputs (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse "apps/desktop/src-tauri/target" | Select-Object FullName
