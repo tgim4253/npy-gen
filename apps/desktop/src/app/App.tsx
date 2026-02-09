@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -40,6 +41,9 @@ export default function App() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [savePng, setSavePng] = useState(false);
   const [generateCount, setGenerateCount] = useState(8);
+  const [hoverValues, setHoverValues] = useState<
+    Array<{ x: number; y: number; value: number } | null>
+  >([]);
   const storeRef = useRef<Store | null>(null);
 
   const validationErrors = useMemo(() => validateConfig(config), [config]);
@@ -124,6 +128,7 @@ export default function App() {
           ),
         );
         setPreviews(responses);
+        setHoverValues(new Array(responses.length).fill(null));
       } catch (error) {
         setToast({
           message: String(error),
@@ -135,6 +140,49 @@ export default function App() {
     },
     [config, hasErrors],
   );
+
+  const previewRawValues = useMemo(
+    () =>
+      previews.map((preview) =>
+        decodeRawValues(preview.rawValuesBase64, preview.sampleMeta.imageSize),
+      ),
+    [previews],
+  );
+
+  const handlePreviewMove = useCallback(
+    (index: number, event: MouseEvent<HTMLImageElement>) => {
+      const raw = previewRawValues[index];
+      if (!raw) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const { width, height } = raw;
+      const offsetX = event.clientX - rect.left;
+      const offsetY = event.clientY - rect.top;
+      const x = Math.min(
+        width - 1,
+        Math.max(0, Math.floor((offsetX / rect.width) * width)),
+      );
+      const y = Math.min(
+        height - 1,
+        Math.max(0, Math.floor((offsetY / rect.height) * height)),
+      );
+      const value = raw.values[y * width + x];
+      setHoverValues((prev) => {
+        const next = [...prev];
+        next[index] = { x, y, value };
+        return next;
+      });
+    },
+    [previewRawValues],
+  );
+
+  const handlePreviewLeave = useCallback((index: number) => {
+    setHoverValues((prev) => {
+      const next = [...prev];
+      next[index] = null;
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -335,12 +383,6 @@ export default function App() {
           <h1>NPY Pipeline Studio</h1>
         </div>
         <div className="header-actions">
-          <button
-            className="btn ghost"
-            onClick={() => void requestPreview(null)}
-          >
-            Reload
-          </button>
           <button className="btn primary" onClick={() => void onGenerate()}>
             Generate
           </button>
@@ -1068,17 +1110,42 @@ export default function App() {
             {previews.length > 0 ? (
               <div className="preview-grid">
                 {previews.map((item, index) => (
-                  <img
+                  <div
+                    className="preview-item"
                     key={`${String(item.sampleMeta.seed)}-${String(index)}`}
-                    className="preview-image"
-                    src={`data:image/png;base64,${item.pngBase64}`}
-                    alt={`preview-${String(index + 1)}`}
-                  />
+                  >
+                    <img
+                      className="preview-image"
+                      src={`data:image/png;base64,${item.pngBase64}`}
+                      alt={`preview-${String(index + 1)}`}
+                      onMouseMove={(event) => {
+                        handlePreviewMove(index, event);
+                      }}
+                      onMouseLeave={() => {
+                        handlePreviewLeave(index);
+                      }}
+                    />
+                    <div className="preview-value">
+                      {hoverValues[index]
+                        ? `(${String(hoverValues[index]?.x)}, ${String(
+                            hoverValues[index]?.y,
+                          )}) = ${String(hoverValues[index]?.value ?? "-")}`
+                        : "Hover to inspect value"}
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : (
               <div className="preview-placeholder">No preview yet</div>
             )}
+            <div className="preview-actions">
+              <button
+                className="btn ghost"
+                onClick={() => void requestPreview(null)}
+              >
+                Reload
+              </button>
+            </div>
           </div>
 
           <div className="meta-card">
@@ -1191,6 +1258,34 @@ function isPreset(value: unknown): value is Preset {
     typeof record.config === "object" &&
     record.config !== null
   );
+}
+
+type RawPreviewValues = {
+  width: number;
+  height: number;
+  values: Int32Array;
+};
+
+function decodeRawValues(
+  base64: string,
+  size: { width: number; height: number },
+): RawPreviewValues | null {
+  if (!base64) return null;
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    if (bytes.length % 4 !== 0) return null;
+    const values = new Int32Array(bytes.buffer);
+    if (values.length < size.width * size.height) {
+      return null;
+    }
+    return { width: size.width, height: size.height, values };
+  } catch {
+    return null;
+  }
 }
 
 function NumberInput({

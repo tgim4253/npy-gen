@@ -35,8 +35,13 @@ pub fn generate_preview(
     let sample = generate_sample(&config, seed)?;
     let (min_val, max_val) = preview_min_max(&sample.meta);
     let png_base64 = encode_preview_base64(&sample.array, min_val, max_val)?;
+    let raw_values_base64 = encode_raw_values_base64(&sample.array);
 
-    Ok(crate::models::PreviewResponse { png_base64, sample_meta: sample.meta })
+    Ok(crate::models::PreviewResponse {
+        png_base64,
+        raw_values_base64,
+        sample_meta: sample.meta,
+    })
 }
 
 pub fn generate_and_save(
@@ -960,6 +965,14 @@ fn encode_preview_base64(
 ) -> Result<String, NpyPipelineError> {
     let png = encode_preview_png(array, min_val, max_val)?;
     Ok(general_purpose::STANDARD.encode(png))
+}
+
+fn encode_raw_values_base64(array: &Array2<i32>) -> String {
+    let mut bytes = Vec::with_capacity(array.len() * 4);
+    for &value in array.iter() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    general_purpose::STANDARD.encode(bytes)
 }
 
 fn encode_preview_png(

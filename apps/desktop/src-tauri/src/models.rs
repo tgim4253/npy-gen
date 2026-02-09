@@ -209,6 +209,7 @@ pub struct SampleMeta {
 #[serde(rename_all = "camelCase")]
 pub struct PreviewResponse {
     pub png_base64: String,
+    pub raw_values_base64: String,
     pub sample_meta: SampleMeta,
 }
 

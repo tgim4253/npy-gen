@@ -139,6 +139,7 @@ export interface SampleMeta {
 
 export interface PreviewResponse {
   pngBase64: string;
+  rawValuesBase64: string;
   sampleMeta: SampleMeta;
 }
 
