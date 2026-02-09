@@ -1,0 +1,23 @@
+@layer semantic {
+  :root {
+    --palette-border-default: rgba(15, 23, 42, 0.12);
+    --palette-neutral-0: #ffffff;
+    --palette-neutral-50: #f2f5f6;
+    --palette-neutral-100: #e2e8ec;
+    --palette-neutral-700: #4b5a63;
+    --palette-neutral-900: #0f1a1c;
+    --palette-teal-500: #10b5ad;
+    --palette-teal-700: #0d7d77;
+    --palette-amber-400: #ffb347;
+    --border-default: var(--palette-border-default);
+    --color-bg-app: var(--palette-neutral-50);
+    --color-bg-surface: var(--palette-neutral-0);
+    --color-bg-elevated: #f7fafb;
+    --color-text-primary: var(--palette-neutral-900);
+    --color-text-secondary: var(--palette-neutral-700);
+    --color-accent: var(--palette-teal-500);
+    --color-accent-soft: rgba(16, 181, 173, 0.14);
+    --color-accent-strong: var(--palette-teal-700);
+    --color-accent-contrast: #ffffff;
+  }
+}

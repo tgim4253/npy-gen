@@ -1,0 +1,24 @@
+@layer theme {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --palette-border-default: rgba(232, 241, 246, 0.16);
+    --palette-neutral-0: #f4f9fc;
+    --palette-neutral-50: #b7c6d3;
+    --palette-neutral-100: #3d4b57;
+    --palette-neutral-700: #c2ccd4;
+    --palette-neutral-900: #0c141a;
+    --palette-teal-500: #24c6bd;
+    --palette-teal-700: #7ee0d9;
+    --palette-amber-400: #f9c06b;
+    --border-default: var(--palette-border-default);
+    --color-bg-app: var(--palette-neutral-900);
+    --color-bg-surface: #162028;
+    --color-bg-elevated: #1c2a33;
+    --color-text-primary: var(--palette-neutral-0);
+    --color-text-secondary: var(--palette-neutral-50);
+    --color-accent: var(--palette-teal-500);
+    --color-accent-soft: rgba(36, 198, 189, 0.16);
+    --color-accent-strong: var(--palette-teal-700);
+    --color-accent-contrast: #0c141a;
+  }
+}

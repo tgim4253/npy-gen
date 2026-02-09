@@ -1,0 +1,1373 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Store } from "@tauri-apps/plugin-store";
+import type {
+  BoundaryFunction,
+  DirectionMode,
+  GeneratorConfig,
+  PositionMode,
+  Preset,
+  PreviewResponse,
+  RangeF32,
+  RangeI32,
+  RangeU32,
+  ShapeType,
+} from "./types";
+import { defaultConfig, examplePresets } from "./config";
+import "./app.css";
+
+const STORE_KEY = "presets";
+
+type ProgressState = {
+  current: number;
+  total: number;
+};
+
+type ToastState = {
+  message: string;
+  tone: "success" | "error" | "info";
+};
+
+export default function App() {
+  const [config, setConfig] = useState<GeneratorConfig>(defaultConfig);
+  const [previews, setPreviews] = useState<PreviewResponse[]>([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [progress, setProgress] = useState<ProgressState | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
+  const [savePng, setSavePng] = useState(false);
+  const [generateCount, setGenerateCount] = useState(8);
+  const storeRef = useRef<Store | null>(null);
+
+  const validationErrors = useMemo(() => validateConfig(config), [config]);
+  const hasErrors = validationErrors.length > 0;
+
+  const loadPresets = useCallback(async () => {
+    const store = storeRef.current;
+    if (!store) return;
+    try {
+      const stored = (await store.get<Preset[]>(STORE_KEY)) ?? [];
+      setPresets(stored);
+    } catch (error) {
+      const raw = window.localStorage.getItem(STORE_KEY);
+      const parsed = raw ? parsePresets(raw) : null;
+      if (parsed) {
+        setPresets(parsed);
+      }
+      setToast({
+        message: `Preset store fallback: ${getErrorMessage(error)}`,
+        tone: "info",
+      });
+    }
+  }, [setToast]);
+
+  const persistPresets = useCallback(
+    async (next: Preset[]) => {
+      if (!storeRef.current) return;
+      try {
+        await storeRef.current.set(STORE_KEY, next);
+        await storeRef.current.save();
+      } catch (error) {
+        window.localStorage.setItem(STORE_KEY, JSON.stringify(next));
+        setToast({
+          message: `Preset store fallback: ${getErrorMessage(error)}`,
+          tone: "info",
+        });
+      }
+    },
+    [setToast],
+  );
+
+  useEffect(() => {
+    const cancel = { current: false };
+    void (async () => {
+      try {
+        const store = await Store.load("presets.json");
+        if (cancel.current) return;
+        storeRef.current = store;
+        void loadPresets();
+      } catch (error) {
+        if (cancel.current) return;
+        const raw = window.localStorage.getItem(STORE_KEY);
+        const parsed = raw ? parsePresets(raw) : null;
+        if (parsed) {
+          setPresets(parsed);
+        }
+        setToast({
+          message: `Preset store fallback: ${getErrorMessage(error)}`,
+          tone: "info",
+        });
+      }
+    })();
+    return () => {
+      cancel.current = true;
+    };
+  }, [loadPresets]);
+
+  const requestPreview = useCallback(
+    async (seedOverride?: number | null) => {
+      if (hasErrors) return;
+      setPreviewLoading(true);
+      try {
+        const previewCount = 4;
+        const responses = await Promise.all(
+          Array.from({ length: previewCount }, () =>
+            invoke<PreviewResponse>("generate_preview", {
+              config: {
+                ...config,
+                seed: seedOverride ?? null,
+              },
+            }),
+          ),
+        );
+        setPreviews(responses);
+      } catch (error) {
+        setToast({
+          message: String(error),
+          tone: "error",
+        });
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [config, hasErrors],
+  );
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      void requestPreview();
+    }, 250);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [requestPreview]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const handle = window.setTimeout(() => {
+      setToast(null);
+    }, 3200);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [toast]);
+
+  const onSavePreset = async () => {
+    const name = window.prompt("Preset name");
+    if (!name) return;
+    const preset: Preset = {
+      id: crypto.randomUUID(),
+      name,
+      config,
+    };
+    const next = [...presets, preset];
+    setPresets(next);
+    await persistPresets(next);
+    setToast({ message: `Saved preset "${name}"`, tone: "success" });
+  };
+
+  const onLoadPreset = () => {
+    const preset = presets.find((item) => item.id === selectedPresetId);
+    if (!preset) return;
+    setConfig(preset.config);
+    setToast({ message: `Loaded preset "${preset.name}"`, tone: "info" });
+  };
+
+  const onDeletePreset = async () => {
+    const preset = presets.find((item) => item.id === selectedPresetId);
+    if (!preset) return;
+    const confirmed = window.confirm(`Delete preset "${preset.name}"?`);
+    if (!confirmed) return;
+    const next = presets.filter((item) => item.id !== preset.id);
+    setPresets(next);
+    setSelectedPresetId("");
+    await persistPresets(next);
+    setToast({ message: `Deleted preset "${preset.name}"`, tone: "info" });
+  };
+
+  const onRenamePreset = async () => {
+    const preset = presets.find((item) => item.id === selectedPresetId);
+    if (!preset) return;
+    const name = window.prompt("Rename preset", preset.name);
+    if (!name) return;
+    const next = presets.map((item) =>
+      item.id === preset.id ? { ...item, name } : item,
+    );
+    setPresets(next);
+    await persistPresets(next);
+    setToast({ message: `Renamed preset to "${name}"`, tone: "success" });
+  };
+
+  const onGenerate = async () => {
+    if (hasErrors) {
+      setToast({ message: "Fix validation errors first.", tone: "error" });
+      return;
+    }
+    const count = Math.round(generateCount);
+    if (!Number.isFinite(count) || count <= 0) {
+      setToast({ message: "Invalid count.", tone: "error" });
+      return;
+    }
+    let outputDir: string | null = null;
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (selected && !Array.isArray(selected)) {
+        outputDir = selected;
+      }
+    } catch (error) {
+      setToast({
+        message: `Open dialog failed: ${getErrorMessage(error)}`,
+        tone: "error",
+      });
+      return;
+    }
+    if (!outputDir) return;
+
+    setProgress({ current: 0, total: count });
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen<ProgressState>("generation-progress", (event) => {
+        setProgress(event.payload);
+      });
+      const presetName =
+        presets.find((item) => item.id === selectedPresetId)?.name ?? null;
+      const response = await invoke<{ runDir: string; countSaved: number }>(
+        "generate_and_save",
+        {
+          config: { ...config, seed: null },
+          count,
+          outputDir,
+          presetName,
+          savePng,
+        },
+      );
+      setToast({
+        message: `Saved ${String(response.countSaved)} samples to ${response.runDir}`,
+        tone: "success",
+      });
+    } catch (error) {
+      setToast({ message: String(error), tone: "error" });
+    } finally {
+      setProgress(null);
+      if (unlisten) unlisten();
+    }
+  };
+
+  const onApplyExample = (preset: Preset) => {
+    setConfig(preset.config);
+    setToast({ message: `Loaded example "${preset.name}"`, tone: "info" });
+  };
+
+  const setShapeType = (value: ShapeType) => {
+    setConfig((prev) => ({ ...prev, shapeType: value }));
+  };
+
+  const toggleComposite = (enabled: boolean) => {
+    setConfig((prev) => ({
+      ...prev,
+      compositeMode: enabled,
+      shapeType:
+        enabled &&
+        (prev.shapeType === "line" ||
+          prev.shapeType === "bow" ||
+          prev.shapeType === "composite")
+          ? "circle"
+          : prev.shapeType,
+    }));
+  };
+
+  const shapeOptions = config.compositeMode
+    ? [
+        { value: "circle", label: "Circle" },
+        { value: "ellipse", label: "Ellipse" },
+      ]
+    : [
+        { value: "circle", label: "Circle" },
+        { value: "ellipse", label: "Ellipse" },
+        { value: "line", label: "Line" },
+        { value: "bow", label: "Bow / Arc" },
+      ];
+
+  const setPositionMode = (value: PositionMode) => {
+    setConfig((prev) => ({ ...prev, positionMode: value }));
+  };
+
+  const setDirectionMode = (value: DirectionMode) => {
+    setConfig((prev) => ({ ...prev, directionMode: value }));
+  };
+
+  const setBoundaryFunction = (value: BoundaryFunction) => {
+    setConfig((prev) => ({
+      ...prev,
+      boundary: { ...prev.boundary, function: value },
+    }));
+  };
+
+  const updateRange = (range: RangeF32, next: Partial<RangeF32>): RangeF32 => ({
+    ...range,
+    ...next,
+  });
+
+  const updateRangeI32 = (
+    range: RangeI32,
+    next: Partial<RangeI32>,
+  ): RangeI32 => ({
+    ...range,
+    ...next,
+  });
+
+  const updateRangeU32 = (
+    range: RangeU32,
+    next: Partial<RangeU32>,
+  ): RangeU32 => ({
+    ...range,
+    ...next,
+  });
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div>
+          <p className="app-eyebrow">Synthetic Shape Image Generator</p>
+          <h1>NPY Pipeline Studio</h1>
+        </div>
+        <div className="header-actions">
+          <button
+            className="btn ghost"
+            onClick={() => void requestPreview(null)}
+          >
+            Reload
+          </button>
+          <button className="btn primary" onClick={() => void onGenerate()}>
+            Generate
+          </button>
+        </div>
+      </header>
+
+      <div className="app-body">
+        <section className="panel control-panel">
+          <h2>Controls</h2>
+
+          <div className="section">
+            <h3>Image Size</h3>
+            <div className="grid-two">
+              <NumberInput
+                label="Width"
+                value={config.imageSize.width}
+                integer
+                onChange={(value) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    imageSize: { ...prev.imageSize, width: value },
+                  }));
+                }}
+              />
+              <NumberInput
+                label="Height"
+                value={config.imageSize.height}
+                integer
+                onChange={(value) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    imageSize: { ...prev.imageSize, height: value },
+                  }));
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="section">
+            <h3>Shape</h3>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={config.compositeMode}
+                onChange={(event) => {
+                  toggleComposite(event.target.checked);
+                }}
+              />
+              Composite (circle/ellipse + bow + line)
+            </label>
+            <SelectInput
+              label="Shape Type"
+              value={config.shapeType}
+              onChange={setShapeType}
+              options={shapeOptions}
+            />
+
+            {config.shapeType === "circle" && (
+              <RangeInput
+                label="Radius"
+                range={config.shapeRanges.circle.radius}
+                onChange={(next) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    shapeRanges: {
+                      ...prev.shapeRanges,
+                      circle: {
+                        radius: updateRange(
+                          prev.shapeRanges.circle.radius,
+                          next,
+                        ),
+                      },
+                    },
+                  }));
+                }}
+              />
+            )}
+
+            {config.shapeType === "ellipse" && (
+              <>
+                <RangeInput
+                  label="Radius X"
+                  range={config.shapeRanges.ellipse.rx}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        ellipse: {
+                          ...prev.shapeRanges.ellipse,
+                          rx: updateRange(prev.shapeRanges.ellipse.rx, next),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Radius Y"
+                  range={config.shapeRanges.ellipse.ry}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        ellipse: {
+                          ...prev.shapeRanges.ellipse,
+                          ry: updateRange(prev.shapeRanges.ellipse.ry, next),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Rotation (deg)"
+                  range={config.shapeRanges.ellipse.rotationDeg}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        ellipse: {
+                          ...prev.shapeRanges.ellipse,
+                          rotationDeg: updateRange(
+                            prev.shapeRanges.ellipse.rotationDeg,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+              </>
+            )}
+
+            {(config.shapeType === "line" || config.compositeMode) && (
+              <>
+                <RangeInput
+                  label="Length"
+                  range={config.shapeRanges.line.length}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        line: {
+                          ...prev.shapeRanges.line,
+                          length: updateRange(
+                            prev.shapeRanges.line.length,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Thickness"
+                  range={config.shapeRanges.line.thickness}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        line: {
+                          ...prev.shapeRanges.line,
+                          thickness: updateRange(
+                            prev.shapeRanges.line.thickness,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Angle (deg)"
+                  range={config.shapeRanges.line.angleDeg}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        line: {
+                          ...prev.shapeRanges.line,
+                          angleDeg: updateRange(
+                            prev.shapeRanges.line.angleDeg,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+              </>
+            )}
+
+            {(config.shapeType === "bow" || config.compositeMode) && (
+              <>
+                <RangeInput
+                  label="Radius"
+                  range={config.shapeRanges.bow.radius}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        bow: {
+                          ...prev.shapeRanges.bow,
+                          radius: updateRange(
+                            prev.shapeRanges.bow.radius,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Arc Span (deg)"
+                  range={config.shapeRanges.bow.arcDeg}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        bow: {
+                          ...prev.shapeRanges.bow,
+                          arcDeg: updateRange(
+                            prev.shapeRanges.bow.arcDeg,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Thickness"
+                  range={config.shapeRanges.bow.thickness}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        bow: {
+                          ...prev.shapeRanges.bow,
+                          thickness: updateRange(
+                            prev.shapeRanges.bow.thickness,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <RangeInput
+                  label="Rotation (deg)"
+                  range={config.shapeRanges.bow.rotationDeg}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        bow: {
+                          ...prev.shapeRanges.bow,
+                          rotationDeg: updateRange(
+                            prev.shapeRanges.bow.rotationDeg,
+                            next,
+                          ),
+                        },
+                      },
+                    }));
+                  }}
+                />
+              </>
+            )}
+          </div>
+
+          <div className="section">
+            <h3>Position</h3>
+            <div className="radio-row">
+              <label>
+                <input
+                  type="radio"
+                  name="position-mode"
+                  checked={config.positionMode === "center-fixed"}
+                  onChange={() => {
+                    setPositionMode("center-fixed");
+                  }}
+                />
+                Center fixed
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="position-mode"
+                  checked={config.positionMode === "random-in-range"}
+                  onChange={() => {
+                    setPositionMode("random-in-range");
+                  }}
+                />
+                Random in range
+              </label>
+            </div>
+            {config.positionMode === "random-in-range" && (
+              <>
+                <RangeInput
+                  label="Distance from center"
+                  range={config.positionRange.x}
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      positionRange: {
+                        x: updateRange(prev.positionRange.x, next),
+                        y: updateRange(prev.positionRange.x, next),
+                      },
+                    }));
+                  }}
+                />
+                <p className="caption">
+                  Direction decides where it moves away from center.
+                </p>
+              </>
+            )}
+          </div>
+
+          <div className="section">
+            <h3>Values</h3>
+            <div className="header-actions">
+              <button
+                className="btn"
+                onClick={() => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    valueRanges: {
+                      shape: invertRange(prev.valueRanges.shape),
+                      background: invertRange(prev.valueRanges.background),
+                      vail: invertRange(prev.valueRanges.vail),
+                    },
+                    compositeValueRanges: prev.compositeValueRanges
+                      ? {
+                          primary: invertRange(
+                            prev.compositeValueRanges.primary,
+                          ),
+                          bow: invertRange(prev.compositeValueRanges.bow),
+                          line: invertRange(prev.compositeValueRanges.line),
+                        }
+                      : prev.compositeValueRanges,
+                  }));
+                }}
+              >
+                Invert values
+              </button>
+            </div>
+            {config.compositeMode ? (
+              <>
+                <RangeInput
+                  label="Primary (circle/ellipse)"
+                  range={
+                    config.compositeValueRanges?.primary ??
+                    config.valueRanges.shape
+                  }
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeValueRanges: {
+                        primary: updateRangeI32(
+                          prev.compositeValueRanges?.primary ??
+                            prev.valueRanges.shape,
+                          next,
+                        ),
+                        bow:
+                          prev.compositeValueRanges?.bow ??
+                          prev.valueRanges.shape,
+                        line:
+                          prev.compositeValueRanges?.line ??
+                          prev.valueRanges.shape,
+                      },
+                    }));
+                  }}
+                  integer
+                />
+                <RangeInput
+                  label="Bow value"
+                  range={
+                    config.compositeValueRanges?.bow ?? config.valueRanges.shape
+                  }
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeValueRanges: {
+                        primary:
+                          prev.compositeValueRanges?.primary ??
+                          prev.valueRanges.shape,
+                        bow: updateRangeI32(
+                          prev.compositeValueRanges?.bow ??
+                            prev.valueRanges.shape,
+                          next,
+                        ),
+                        line:
+                          prev.compositeValueRanges?.line ??
+                          prev.valueRanges.shape,
+                      },
+                    }));
+                  }}
+                  integer
+                />
+                <RangeInput
+                  label="Line value"
+                  range={
+                    config.compositeValueRanges?.line ??
+                    config.valueRanges.shape
+                  }
+                  onChange={(next) => {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeValueRanges: {
+                        primary:
+                          prev.compositeValueRanges?.primary ??
+                          prev.valueRanges.shape,
+                        bow:
+                          prev.compositeValueRanges?.bow ??
+                          prev.valueRanges.shape,
+                        line: updateRangeI32(
+                          prev.compositeValueRanges?.line ??
+                            prev.valueRanges.shape,
+                          next,
+                        ),
+                      },
+                    }));
+                  }}
+                  integer
+                />
+              </>
+            ) : (
+              <RangeInput
+                label="Shape value"
+                range={config.valueRanges.shape}
+                onChange={(next) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    valueRanges: {
+                      ...prev.valueRanges,
+                      shape: updateRangeI32(prev.valueRanges.shape, next),
+                    },
+                  }));
+                }}
+                integer
+              />
+            )}
+            <RangeInput
+              label="Background value"
+              range={config.valueRanges.background}
+              onChange={(next) => {
+                setConfig((prev) => ({
+                  ...prev,
+                  valueRanges: {
+                    ...prev.valueRanges,
+                    background: updateRangeI32(
+                      prev.valueRanges.background,
+                      next,
+                    ),
+                  },
+                }));
+              }}
+              integer
+            />
+            <RangeInput
+              label="Vail value"
+              range={config.valueRanges.vail}
+              onChange={(next) => {
+                setConfig((prev) => ({
+                  ...prev,
+                  valueRanges: {
+                    ...prev.valueRanges,
+                    vail: updateRangeI32(prev.valueRanges.vail, next),
+                  },
+                }));
+              }}
+              integer
+            />
+          </div>
+
+          <div className="section">
+            <h3>Boundary</h3>
+            <SelectInput
+              label="Function"
+              value={config.boundary.function}
+              onChange={setBoundaryFunction}
+              options={[
+                { value: "tanh-sigmoid", label: "Tanh-sigmoid" },
+                { value: "hard-step", label: "Hard step" },
+                { value: "smoothstep", label: "Smoothstep" },
+                { value: "logistic", label: "Logistic" },
+              ]}
+            />
+            <NumberInput
+              label="Steepness"
+              value={config.boundary.steepness}
+              onChange={(value) => {
+                setConfig((prev) => ({
+                  ...prev,
+                  boundary: { ...prev.boundary, steepness: value },
+                }));
+              }}
+              step={0.1}
+            />
+          </div>
+
+          <div className="section">
+            <h3>Series</h3>
+            {config.compositeMode && (
+              <p className="caption">
+                Series settings are ignored in composite mode.
+              </p>
+            )}
+            <RangeInput
+              label="Count"
+              range={config.countRange}
+              onChange={(next) => {
+                setConfig((prev) => ({
+                  ...prev,
+                  countRange: updateRangeU32(prev.countRange, next),
+                }));
+              }}
+              integer
+            />
+            <RangeInput
+              label="Spacing"
+              range={config.spacingRange}
+              onChange={(next) => {
+                setConfig((prev) => ({
+                  ...prev,
+                  spacingRange: updateRange(prev.spacingRange, next),
+                }));
+              }}
+            />
+            <SelectInput
+              label="Direction"
+              value={config.directionMode}
+              onChange={setDirectionMode}
+              options={[
+                { value: "random", label: "Random" },
+                { value: "horizontal", label: "Horizontal" },
+                { value: "vertical", label: "Vertical" },
+                { value: "diagonal", label: "Diagonal" },
+              ]}
+            />
+          </div>
+
+          {config.compositeMode && (
+            <div className="section">
+              <h3>Composite counts</h3>
+              <RangeInput
+                label="Primary count"
+                range={
+                  config.compositeCountRanges?.primary ?? { min: 1, max: 1 }
+                }
+                onChange={(next) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    compositeCountRanges: {
+                      primary: updateRangeU32(
+                        prev.compositeCountRanges?.primary ?? {
+                          min: 1,
+                          max: 1,
+                        },
+                        next,
+                      ),
+                      bow: prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
+                      line: prev.compositeCountRanges?.line ?? {
+                        min: 1,
+                        max: 1,
+                      },
+                    },
+                  }));
+                }}
+                integer
+              />
+              <RangeInput
+                label="Bow count"
+                range={config.compositeCountRanges?.bow ?? { min: 1, max: 1 }}
+                onChange={(next) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    compositeCountRanges: {
+                      primary: prev.compositeCountRanges?.primary ?? {
+                        min: 1,
+                        max: 1,
+                      },
+                      bow: updateRangeU32(
+                        prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
+                        next,
+                      ),
+                      line: prev.compositeCountRanges?.line ?? {
+                        min: 1,
+                        max: 1,
+                      },
+                    },
+                  }));
+                }}
+                integer
+              />
+              <RangeInput
+                label="Line count"
+                range={config.compositeCountRanges?.line ?? { min: 1, max: 1 }}
+                onChange={(next) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    compositeCountRanges: {
+                      primary: prev.compositeCountRanges?.primary ?? {
+                        min: 1,
+                        max: 1,
+                      },
+                      bow: prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
+                      line: updateRangeU32(
+                        prev.compositeCountRanges?.line ?? { min: 1, max: 1 },
+                        next,
+                      ),
+                    },
+                  }));
+                }}
+                integer
+              />
+            </div>
+          )}
+
+          <div className="section">
+            <h3>Presets</h3>
+            <div className="preset-actions">
+              <button className="btn ghost" onClick={() => void onSavePreset()}>
+                Save preset
+              </button>
+              <button
+                className="btn ghost"
+                onClick={() => void onRenamePreset()}
+              >
+                Rename
+              </button>
+              <button
+                className="btn ghost"
+                onClick={() => void onDeletePreset()}
+              >
+                Delete
+              </button>
+            </div>
+            <select
+              className="preset-select"
+              value={selectedPresetId}
+              onChange={(event) => {
+                setSelectedPresetId(event.target.value);
+              }}
+            >
+              <option value="">Select preset</option>
+              {presets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.name}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn"
+              onClick={() => {
+                onLoadPreset();
+              }}
+            >
+              Load
+            </button>
+            <div className="example-presets">
+              <p className="caption">Example presets</p>
+              <div className="chip-row">
+                {examplePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    className="chip"
+                    onClick={() => {
+                      onApplyExample(preset);
+                    }}
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="section">
+            <h3>Output</h3>
+            <NumberInput
+              label="Generate count"
+              value={generateCount}
+              integer
+              onChange={setGenerateCount}
+            />
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={savePng}
+                onChange={(event) => {
+                  setSavePng(event.target.checked);
+                }}
+              />
+              Save PNG alongside NPY
+            </label>
+          </div>
+
+          {validationErrors.length > 0 && (
+            <div className="validation">
+              <h4>Validation</h4>
+              <ul>
+                {validationErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        <section className="panel preview-panel">
+          <div className="preview-card">
+            <div className="preview-header">
+              <h2>Preview</h2>
+              {previewLoading && <span className="badge">Rendering…</span>}
+            </div>
+            {previews.length > 0 ? (
+              <div className="preview-grid">
+                {previews.map((item, index) => (
+                  <img
+                    key={`${String(item.sampleMeta.seed)}-${String(index)}`}
+                    className="preview-image"
+                    src={`data:image/png;base64,${item.pngBase64}`}
+                    alt={`preview-${String(index + 1)}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="preview-placeholder">No preview yet</div>
+            )}
+          </div>
+
+          <div className="meta-card">
+            <h3>Sample Metadata</h3>
+            {previews.length > 0 ? (
+              <div className="meta-grid">
+                <div>
+                  <span className="meta-label">Seed</span>
+                  <span>{previews[0].sampleMeta.seed}</span>
+                </div>
+                <div>
+                  <span className="meta-label">Shape</span>
+                  <span>{previews[0].sampleMeta.shapeType}</span>
+                </div>
+                <div>
+                  <span className="meta-label">Instances</span>
+                  <span>{previews[0].sampleMeta.instances.length}</span>
+                </div>
+                <div>
+                  <span className="meta-label">Direction</span>
+                  <span>{previews[0].sampleMeta.directionDeg.toFixed(1)}°</span>
+                </div>
+                <div>
+                  <span className="meta-label">Background</span>
+                  <span>{previews[0].sampleMeta.backgroundValue}</span>
+                </div>
+                <div>
+                  <span className="meta-label">Sample shape value</span>
+                  <span>
+                    {previews[0].sampleMeta.instances[0]?.value ?? "-"}
+                  </span>
+                </div>
+                <div>
+                  <span className="meta-label">Vail</span>
+                  <span>{previews[0].sampleMeta.vailValue}</span>
+                </div>
+                <div>
+                  <span className="meta-label">Boundary</span>
+                  <span>{previews[0].sampleMeta.boundary.function}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="caption">Generate a preview to inspect metadata.</p>
+            )}
+            {previews.length > 0 && (
+              <>
+                <p className="caption">
+                  Seeds:{" "}
+                  {previews.map((item) => item.sampleMeta.seed).join(", ")}
+                </p>
+                <pre>{JSON.stringify(previews[0].sampleMeta, null, 2)}</pre>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {progress && (
+        <div className="progress-bar">
+          <div
+            className="progress-bar__fill"
+            style={{
+              width: `${((progress.current / progress.total) * 100).toFixed(2)}%`,
+            }}
+          />
+          <span>
+            Saving {progress.current} / {progress.total}
+          </span>
+        </div>
+      )}
+
+      {toast && (
+        <div className={`toast toast--${toast.tone}`}>{toast.message}</div>
+      )}
+    </div>
+  );
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function parsePresets(raw: string): Preset[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every(isPreset)) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isPreset(value: unknown): value is Preset {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as {
+    id?: unknown;
+    name?: unknown;
+    config?: unknown;
+  };
+  return (
+    typeof record.id === "string" &&
+    typeof record.name === "string" &&
+    typeof record.config === "object" &&
+    record.config !== null
+  );
+}
+
+function NumberInput({
+  label,
+  value,
+  onChange,
+  step = 1,
+  integer = false,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  step?: number;
+  integer?: boolean;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="number"
+        value={Number.isFinite(value) ? value : 0}
+        step={step}
+        onChange={(event) => {
+          const parsed = Number(event.target.value);
+          if (!Number.isFinite(parsed)) {
+            onChange(0);
+            return;
+          }
+          onChange(integer ? Math.round(parsed) : parsed);
+        }}
+      />
+    </label>
+  );
+}
+
+function RangeInput({
+  label,
+  range,
+  onChange,
+  integer = false,
+}: {
+  label: string;
+  range: RangeF32 | RangeI32 | RangeU32;
+  onChange: (next: { min?: number; max?: number }) => void;
+  integer?: boolean;
+}) {
+  const invalid = range.min > range.max;
+  const step = integer ? 1 : 0.1;
+  const parseValue = (value: string) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return 0;
+    return integer ? Math.round(parsed) : parsed;
+  };
+  return (
+    <div className={`field range ${invalid ? "invalid" : ""}`}>
+      <span>{label}</span>
+      <div className="range-row">
+        <input
+          type="number"
+          value={range.min}
+          step={step}
+          onChange={(event) => {
+            onChange({ min: parseValue(event.target.value) });
+          }}
+        />
+        <span className="range-sep">to</span>
+        <input
+          type="number"
+          value={range.max}
+          step={step}
+          onChange={(event) => {
+            onChange({ max: parseValue(event.target.value) });
+          }}
+        />
+      </div>
+      {invalid && <span className="error">min &gt; max</span>}
+    </div>
+  );
+}
+
+function SelectInput<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value as T);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function validateConfig(config: GeneratorConfig): string[] {
+  const errors: string[] = [];
+
+  const checkRange = (range: RangeF32 | RangeI32 | RangeU32, label: string) => {
+    if (!Number.isFinite(range.min) || !Number.isFinite(range.max)) {
+      errors.push(`${label}: invalid number`);
+      return;
+    }
+    if (range.min > range.max) {
+      errors.push(`${label}: min > max`);
+    }
+  };
+
+  const checkNonNegative = (range: RangeF32, label: string) => {
+    checkRange(range, label);
+    if (range.min < 0 || range.max < 0) {
+      errors.push(`${label}: must be >= 0`);
+    }
+  };
+
+  if (config.imageSize.width <= 0 || config.imageSize.height <= 0) {
+    errors.push("Image size must be positive.");
+  }
+
+  checkNonNegative(config.shapeRanges.circle.radius, "Circle radius");
+  checkNonNegative(config.shapeRanges.ellipse.rx, "Ellipse rx");
+  checkNonNegative(config.shapeRanges.ellipse.ry, "Ellipse ry");
+  checkRange(config.shapeRanges.ellipse.rotationDeg, "Ellipse rotation");
+  checkNonNegative(config.shapeRanges.line.length, "Line length");
+  checkNonNegative(config.shapeRanges.line.thickness, "Line thickness");
+  checkRange(config.shapeRanges.line.angleDeg, "Line angle");
+  checkNonNegative(config.shapeRanges.bow.radius, "Bow radius");
+  checkNonNegative(config.shapeRanges.bow.arcDeg, "Bow arc");
+  checkNonNegative(config.shapeRanges.bow.thickness, "Bow thickness");
+  checkRange(config.shapeRanges.bow.rotationDeg, "Bow rotation");
+  checkRange(config.positionRange.x, "Position X");
+  checkRange(config.positionRange.y, "Position Y");
+  checkRange(config.valueRanges.shape, "Shape value");
+  if (config.compositeValueRanges) {
+    checkRange(config.compositeValueRanges.primary, "Composite primary value");
+    checkRange(config.compositeValueRanges.bow, "Composite bow value");
+    checkRange(config.compositeValueRanges.line, "Composite line value");
+  }
+  checkRange(config.valueRanges.background, "Background value");
+  checkRange(config.valueRanges.vail, "Vail value");
+  if (config.compositeCountRanges) {
+    checkRange(config.compositeCountRanges.primary, "Composite primary count");
+    checkRange(config.compositeCountRanges.bow, "Composite bow count");
+    checkRange(config.compositeCountRanges.line, "Composite line count");
+  }
+  checkRange(config.countRange, "Count");
+  checkNonNegative(config.spacingRange, "Spacing");
+
+  if (config.boundary.steepness <= 0) {
+    errors.push("Boundary steepness must be > 0.");
+  }
+
+  if (config.countRange.min < 1) {
+    errors.push("Count min must be >= 1.");
+  }
+
+  return errors;
+}
+
+function invertRange(range: RangeI32): RangeI32 {
+  return {
+    min: -range.max,
+    max: -range.min,
+  };
+}
