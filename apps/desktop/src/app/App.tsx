@@ -376,17 +376,18 @@ export default function App() {
     }));
   };
 
-  const shapeOptions = config.compositeMode
-    ? [
-        { value: "circle", label: "Circle" },
-        { value: "ellipse", label: "Ellipse" },
-      ]
-    : [
-        { value: "circle", label: "Circle" },
-        { value: "ellipse", label: "Ellipse" },
-        { value: "line", label: "Line" },
-        { value: "bow", label: "Bow / Arc" },
-      ];
+  const shapeOptions: { value: ShapeType; label: string }[] =
+    config.compositeMode
+      ? [
+          { value: "circle", label: "Circle" },
+          { value: "ellipse", label: "Ellipse" },
+        ]
+      : [
+          { value: "circle", label: "Circle" },
+          { value: "ellipse", label: "Ellipse" },
+          { value: "line", label: "Line" },
+          { value: "bow", label: "Bow / Arc" },
+        ];
 
   const setPositionMode = (value: PositionMode) => {
     setConfig((prev) => ({ ...prev, positionMode: value }));

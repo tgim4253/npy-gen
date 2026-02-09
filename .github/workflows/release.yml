@@ -55,7 +55,7 @@ jobs:
           projectPath: apps/desktop
           tauriScript: pnpm --filter @npy/desktop tauri
           args: ${{ matrix.args }}
-          uploadUpdaterJson: true
+          includeUpdaterJson: true
           tagName: v__VERSION__
           releaseName: "NPY Generator v__VERSION__"
           releaseDraft: false
