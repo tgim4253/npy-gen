@@ -390,6 +390,11 @@ fn sample_instances_for_shape(
     let extent = shape_extent_from_ranges(config, shape_type);
     let position_extent = position_extent_for_shape(config, shape_type, extent);
     let align_angle = count > 1;
+    let jitter_amount = if config.position_mode == PositionMode::RandomInRange && count > 1 {
+        5.0
+    } else {
+        0.0
+    };
     let shared_params = if shape_type == ShapeType::Bow && count > 1 {
         Some(sample_shape_params(config, rng, shape_type))
     } else {
@@ -435,7 +440,7 @@ fn sample_instances_for_shape(
                         center: jitter_center(
                             *center,
                             rng,
-                            5.0,
+                            jitter_amount,
                             config.image_size,
                             extent,
                         ),
@@ -484,7 +489,7 @@ fn sample_instances_for_shape(
                 center: jitter_center(
                     *center,
                     rng,
-                    5.0,
+                    jitter_amount,
                     config.image_size,
                     extent,
                 ),

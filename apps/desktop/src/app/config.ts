@@ -8,9 +8,9 @@ export const defaultConfig: GeneratorConfig = {
   shapeType: "circle",
   compositeMode: false,
   compositeValueRanges: {
-    primary: { min: -100000, max: -100000 },
-    bow: { min: -100000, max: -100000 },
-    line: { min: -100000, max: -100000 },
+    primary: { min: -11000000, max: -11000000 },
+    bow: { min: -11000000, max: -11000000 },
+    line: { min: -11000000, max: -11000000 },
   },
   compositeCountRanges: {
     primary: { min: 1, max: 1 },
@@ -19,7 +19,7 @@ export const defaultConfig: GeneratorConfig = {
   },
   shapeRanges: {
     circle: {
-      radius: { min: 10, max: 18 },
+      radius: { min: 2.5, max: 10 },
     },
     ellipse: {
       rx: { min: 8, max: 16 },
@@ -44,15 +44,15 @@ export const defaultConfig: GeneratorConfig = {
     y: { min: 0, max: 12 },
   },
   valueRanges: {
-    shape: { min: -100000, max: -100000 },
-    background: { min: 100000, max: 100000 },
-    vail: { min: 0, max: 0 },
+    shape: { min: -11000000, max: -11000000 },
+    background: { min: 11000000, max: 11000000 },
+    vail: { min: 11000000, max: 11000000 },
   },
   boundary: {
     function: "tanh-sigmoid",
     steepness: 6,
   },
-  countRange: { min: 1, max: 2 },
+  countRange: { min: 1, max: 1 },
   spacingRange: { min: 6, max: 18 },
   directionMode: "random",
   seed: null,
@@ -61,33 +61,104 @@ export const defaultConfig: GeneratorConfig = {
 export const examplePresets: Preset[] = [
   {
     id: "example-circle-chain",
-    name: "Circle Chain",
+    name: "Circle default",
     config: {
       ...defaultConfig,
       shapeType: "circle",
-      countRange: { min: 2, max: 3 },
+      countRange: { min: 1, max: 1 },
       spacingRange: { min: 8, max: 14 },
       directionMode: "horizontal",
       valueRanges: {
-        shape: { min: -180000, max: -180000 },
-        background: { min: 180000, max: 180000 },
+        shape: { min: -11000000, max: -11000000 },
+        background: { min: 11000000, max: 11000000 },
         vail: { min: 0, max: 0 },
       },
     },
   },
   {
-    id: "example-ellipse-swarm",
-    name: "Ellipse Drift",
+    id: "trans1-circle-chain",
+    name: "Circle trans1",
     config: {
       ...defaultConfig,
-      shapeType: "ellipse",
-      positionMode: "random-in-range",
-      countRange: { min: 1, max: 2 },
-      directionMode: "diagonal",
-      boundary: { function: "smoothstep", steepness: 4 },
+      shapeType: "circle",
+      countRange: { min: 1, max: 1 },
+      spacingRange: { min: 8, max: 14 },
+      shapeRanges: {
+        ...defaultConfig.shapeRanges,
+        circle: {
+          radius: { min: 5, max: 5 },
+        },
+      },
+      directionMode: "horizontal",
       valueRanges: {
-        shape: { min: -140000, max: -140000 },
-        background: { min: 140000, max: 140000 },
+        shape: { min: -4000000, max: -4000000 },
+        background: { min: 4000000, max: 4000000 },
+        vail: { min: 0, max: 0 },
+      },
+    },
+  },
+  {
+    id: "trans2-circle-chain",
+    name: "Circle trans2",
+    config: {
+      ...defaultConfig,
+      shapeType: "circle",
+      countRange: { min: 1, max: 1 },
+      spacingRange: { min: 8, max: 14 },
+      shapeRanges: {
+        ...defaultConfig.shapeRanges,
+        circle: {
+          radius: { min: 5, max: 5 },
+        },
+      },
+      directionMode: "horizontal",
+      valueRanges: {
+        shape: { min: -4000000, max: -4000000 },
+        background: { min: 11000000, max: 11000000 },
+        vail: { min: 0, max: 0 },
+      },
+    },
+  },
+  {
+    id: "trans3-circle-chain",
+    name: "Circle trans3",
+    config: {
+      ...defaultConfig,
+      shapeType: "circle",
+      shapeRanges: {
+        ...defaultConfig.shapeRanges,
+        circle: {
+          radius: { min: 5, max: 5 },
+        },
+      },
+      countRange: { min: 1, max: 1 },
+      spacingRange: { min: 8, max: 14 },
+      directionMode: "horizontal",
+      valueRanges: {
+        shape: { min: -11000000, max: -11000000 },
+        background: { min: 4000000, max: 4000000 },
+        vail: { min: 0, max: 0 },
+      },
+    },
+  },
+  {
+    id: "trans-pos-circle-chain",
+    name: "Circle pos trans",
+    config: {
+      ...defaultConfig,
+      shapeType: "circle",
+      countRange: { min: 1, max: 1 },
+      spacingRange: { min: 8, max: 14 },
+      shapeRanges: {
+        ...defaultConfig.shapeRanges,
+        circle: {
+          radius: { min: 5, max: 5 },
+        },
+      },
+      directionMode: "horizontal",
+      valueRanges: {
+        shape: { min: -11000000, max: -11000000 },
+        background: { min: 11000000, max: 11000000 },
         vail: { min: 0, max: 0 },
       },
     },

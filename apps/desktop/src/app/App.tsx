@@ -44,6 +44,32 @@ export default function App() {
   const [hoverValues, setHoverValues] = useState<
     Array<{ x: number; y: number; value: number } | null>
   >([]);
+  const [valueLocks, setValueLocks] = useState({
+    shape: true,
+    background: true,
+    vail: true,
+    compositePrimary: true,
+    compositeBow: true,
+    compositeLine: true,
+    circleRadius: false,
+    ellipseRx: false,
+    ellipseRy: false,
+    ellipseRotation: false,
+    lineLength: false,
+    lineThickness: false,
+    lineAngle: false,
+    bowRadius: false,
+    bowArc: false,
+    bowThickness: false,
+    bowRotation: false,
+    positionDistance: false,
+    boundarySteepness: false,
+    countRange: false,
+    spacingRange: false,
+    compositeCountPrimary: false,
+    compositeCountBow: false,
+    compositeCountLine: false,
+  });
   const storeRef = useRef<Store | null>(null);
 
   const validationErrors = useMemo(() => validateConfig(config), [config]);
@@ -354,10 +380,18 @@ export default function App() {
     }));
   };
 
-  const updateRange = (range: RangeF32, next: Partial<RangeF32>): RangeF32 => ({
-    ...range,
-    ...next,
-  });
+  const applyLockedRange = <T extends RangeF32 | RangeU32>(
+    range: T,
+    next: Partial<T>,
+    locked: boolean,
+  ): T => {
+    const updated = { ...range, ...next } as T;
+    if (!locked) return updated;
+    const nextMin = (next as { min?: number }).min;
+    const nextMax = (next as { max?: number }).max;
+    const value = nextMin ?? nextMax ?? updated.min;
+    return { ...updated, min: value, max: value };
+  };
 
   const updateRangeI32 = (
     range: RangeI32,
@@ -367,13 +401,16 @@ export default function App() {
     ...next,
   });
 
-  const updateRangeU32 = (
-    range: RangeU32,
-    next: Partial<RangeU32>,
-  ): RangeU32 => ({
-    ...range,
-    ...next,
-  });
+  const applyLockedRangeI32 = (
+    range: RangeI32,
+    next: Partial<RangeI32>,
+    locked: boolean,
+  ): RangeI32 => {
+    const updated = updateRangeI32(range, next);
+    if (!locked) return updated;
+    const value = next.min ?? next.max ?? updated.min;
+    return { min: value, max: value };
+  };
 
   return (
     <div className="app-shell">
@@ -444,15 +481,35 @@ export default function App() {
               <RangeInput
                 label="Radius"
                 range={config.shapeRanges.circle.radius}
+                step={1}
+                locked={valueLocks.circleRadius}
+                onLockedChange={(locked) => {
+                  setValueLocks((prev) => ({ ...prev, circleRadius: locked }));
+                  if (locked) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      shapeRanges: {
+                        ...prev.shapeRanges,
+                        circle: {
+                          radius: {
+                            min: prev.shapeRanges.circle.radius.min,
+                            max: prev.shapeRanges.circle.radius.min,
+                          },
+                        },
+                      },
+                    }));
+                  }
+                }}
                 onChange={(next) => {
                   setConfig((prev) => ({
                     ...prev,
                     shapeRanges: {
                       ...prev.shapeRanges,
                       circle: {
-                        radius: updateRange(
+                        radius: applyLockedRange(
                           prev.shapeRanges.circle.radius,
                           next,
+                          valueLocks.circleRadius,
                         ),
                       },
                     },
@@ -466,6 +523,26 @@ export default function App() {
                 <RangeInput
                   label="Radius X"
                   range={config.shapeRanges.ellipse.rx}
+                  step={1}
+                  locked={valueLocks.ellipseRx}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, ellipseRx: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          ellipse: {
+                            ...prev.shapeRanges.ellipse,
+                            rx: {
+                              min: prev.shapeRanges.ellipse.rx.min,
+                              max: prev.shapeRanges.ellipse.rx.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -473,7 +550,11 @@ export default function App() {
                         ...prev.shapeRanges,
                         ellipse: {
                           ...prev.shapeRanges.ellipse,
-                          rx: updateRange(prev.shapeRanges.ellipse.rx, next),
+                          rx: applyLockedRange(
+                            prev.shapeRanges.ellipse.rx,
+                            next,
+                            valueLocks.ellipseRx,
+                          ),
                         },
                       },
                     }));
@@ -482,6 +563,26 @@ export default function App() {
                 <RangeInput
                   label="Radius Y"
                   range={config.shapeRanges.ellipse.ry}
+                  step={1}
+                  locked={valueLocks.ellipseRy}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, ellipseRy: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          ellipse: {
+                            ...prev.shapeRanges.ellipse,
+                            ry: {
+                              min: prev.shapeRanges.ellipse.ry.min,
+                              max: prev.shapeRanges.ellipse.ry.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -489,7 +590,11 @@ export default function App() {
                         ...prev.shapeRanges,
                         ellipse: {
                           ...prev.shapeRanges.ellipse,
-                          ry: updateRange(prev.shapeRanges.ellipse.ry, next),
+                          ry: applyLockedRange(
+                            prev.shapeRanges.ellipse.ry,
+                            next,
+                            valueLocks.ellipseRy,
+                          ),
                         },
                       },
                     }));
@@ -498,6 +603,28 @@ export default function App() {
                 <RangeInput
                   label="Rotation (deg)"
                   range={config.shapeRanges.ellipse.rotationDeg}
+                  locked={valueLocks.ellipseRotation}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      ellipseRotation: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          ellipse: {
+                            ...prev.shapeRanges.ellipse,
+                            rotationDeg: {
+                              min: prev.shapeRanges.ellipse.rotationDeg.min,
+                              max: prev.shapeRanges.ellipse.rotationDeg.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -505,9 +632,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         ellipse: {
                           ...prev.shapeRanges.ellipse,
-                          rotationDeg: updateRange(
+                          rotationDeg: applyLockedRange(
                             prev.shapeRanges.ellipse.rotationDeg,
                             next,
+                            valueLocks.ellipseRotation,
                           ),
                         },
                       },
@@ -522,6 +650,26 @@ export default function App() {
                 <RangeInput
                   label="Length"
                   range={config.shapeRanges.line.length}
+                  step={1}
+                  locked={valueLocks.lineLength}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, lineLength: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          line: {
+                            ...prev.shapeRanges.line,
+                            length: {
+                              min: prev.shapeRanges.line.length.min,
+                              max: prev.shapeRanges.line.length.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -529,9 +677,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         line: {
                           ...prev.shapeRanges.line,
-                          length: updateRange(
+                          length: applyLockedRange(
                             prev.shapeRanges.line.length,
                             next,
+                            valueLocks.lineLength,
                           ),
                         },
                       },
@@ -541,6 +690,29 @@ export default function App() {
                 <RangeInput
                   label="Thickness"
                   range={config.shapeRanges.line.thickness}
+                  step={1}
+                  locked={valueLocks.lineThickness}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      lineThickness: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          line: {
+                            ...prev.shapeRanges.line,
+                            thickness: {
+                              min: prev.shapeRanges.line.thickness.min,
+                              max: prev.shapeRanges.line.thickness.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -548,9 +720,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         line: {
                           ...prev.shapeRanges.line,
-                          thickness: updateRange(
+                          thickness: applyLockedRange(
                             prev.shapeRanges.line.thickness,
                             next,
+                            valueLocks.lineThickness,
                           ),
                         },
                       },
@@ -560,6 +733,25 @@ export default function App() {
                 <RangeInput
                   label="Angle (deg)"
                   range={config.shapeRanges.line.angleDeg}
+                  locked={valueLocks.lineAngle}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, lineAngle: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          line: {
+                            ...prev.shapeRanges.line,
+                            angleDeg: {
+                              min: prev.shapeRanges.line.angleDeg.min,
+                              max: prev.shapeRanges.line.angleDeg.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -567,9 +759,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         line: {
                           ...prev.shapeRanges.line,
-                          angleDeg: updateRange(
+                          angleDeg: applyLockedRange(
                             prev.shapeRanges.line.angleDeg,
                             next,
+                            valueLocks.lineAngle,
                           ),
                         },
                       },
@@ -584,6 +777,26 @@ export default function App() {
                 <RangeInput
                   label="Radius"
                   range={config.shapeRanges.bow.radius}
+                  step={1}
+                  locked={valueLocks.bowRadius}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, bowRadius: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          bow: {
+                            ...prev.shapeRanges.bow,
+                            radius: {
+                              min: prev.shapeRanges.bow.radius.min,
+                              max: prev.shapeRanges.bow.radius.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -591,9 +804,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         bow: {
                           ...prev.shapeRanges.bow,
-                          radius: updateRange(
+                          radius: applyLockedRange(
                             prev.shapeRanges.bow.radius,
                             next,
+                            valueLocks.bowRadius,
                           ),
                         },
                       },
@@ -603,6 +817,25 @@ export default function App() {
                 <RangeInput
                   label="Arc Span (deg)"
                   range={config.shapeRanges.bow.arcDeg}
+                  locked={valueLocks.bowArc}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({ ...prev, bowArc: locked }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          bow: {
+                            ...prev.shapeRanges.bow,
+                            arcDeg: {
+                              min: prev.shapeRanges.bow.arcDeg.min,
+                              max: prev.shapeRanges.bow.arcDeg.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -610,9 +843,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         bow: {
                           ...prev.shapeRanges.bow,
-                          arcDeg: updateRange(
+                          arcDeg: applyLockedRange(
                             prev.shapeRanges.bow.arcDeg,
                             next,
+                            valueLocks.bowArc,
                           ),
                         },
                       },
@@ -622,6 +856,29 @@ export default function App() {
                 <RangeInput
                   label="Thickness"
                   range={config.shapeRanges.bow.thickness}
+                  step={1}
+                  locked={valueLocks.bowThickness}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      bowThickness: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          bow: {
+                            ...prev.shapeRanges.bow,
+                            thickness: {
+                              min: prev.shapeRanges.bow.thickness.min,
+                              max: prev.shapeRanges.bow.thickness.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -629,9 +886,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         bow: {
                           ...prev.shapeRanges.bow,
-                          thickness: updateRange(
+                          thickness: applyLockedRange(
                             prev.shapeRanges.bow.thickness,
                             next,
+                            valueLocks.bowThickness,
                           ),
                         },
                       },
@@ -641,6 +899,28 @@ export default function App() {
                 <RangeInput
                   label="Rotation (deg)"
                   range={config.shapeRanges.bow.rotationDeg}
+                  locked={valueLocks.bowRotation}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      bowRotation: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        shapeRanges: {
+                          ...prev.shapeRanges,
+                          bow: {
+                            ...prev.shapeRanges.bow,
+                            rotationDeg: {
+                              min: prev.shapeRanges.bow.rotationDeg.min,
+                              max: prev.shapeRanges.bow.rotationDeg.min,
+                            },
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -648,9 +928,10 @@ export default function App() {
                         ...prev.shapeRanges,
                         bow: {
                           ...prev.shapeRanges.bow,
-                          rotationDeg: updateRange(
+                          rotationDeg: applyLockedRange(
                             prev.shapeRanges.bow.rotationDeg,
                             next,
+                            valueLocks.bowRotation,
                           ),
                         },
                       },
@@ -692,12 +973,43 @@ export default function App() {
                 <RangeInput
                   label="Distance from center"
                   range={config.positionRange.x}
+                  step={1}
+                  locked={valueLocks.positionDistance}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      positionDistance: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        positionRange: {
+                          x: {
+                            min: prev.positionRange.x.min,
+                            max: prev.positionRange.x.min,
+                          },
+                          y: {
+                            min: prev.positionRange.y.min,
+                            max: prev.positionRange.y.min,
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
                       positionRange: {
-                        x: updateRange(prev.positionRange.x, next),
-                        y: updateRange(prev.positionRange.x, next),
+                        x: applyLockedRange(
+                          prev.positionRange.x,
+                          next,
+                          valueLocks.positionDistance,
+                        ),
+                        y: applyLockedRange(
+                          prev.positionRange.y,
+                          next,
+                          valueLocks.positionDistance,
+                        ),
                       },
                     }));
                   }}
@@ -745,14 +1057,44 @@ export default function App() {
                     config.compositeValueRanges?.primary ??
                     config.valueRanges.shape
                   }
+                  step={100000}
+                  locked={valueLocks.compositePrimary}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      compositePrimary: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        compositeValueRanges: {
+                          primary: {
+                            min:
+                              prev.compositeValueRanges?.primary.min ??
+                              prev.valueRanges.shape.min,
+                            max:
+                              prev.compositeValueRanges?.primary.min ??
+                              prev.valueRanges.shape.min,
+                          },
+                          bow:
+                            prev.compositeValueRanges?.bow ??
+                            prev.valueRanges.shape,
+                          line:
+                            prev.compositeValueRanges?.line ??
+                            prev.valueRanges.shape,
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
                       compositeValueRanges: {
-                        primary: updateRangeI32(
+                        primary: applyLockedRangeI32(
                           prev.compositeValueRanges?.primary ??
                             prev.valueRanges.shape,
                           next,
+                          valueLocks.compositePrimary,
                         ),
                         bow:
                           prev.compositeValueRanges?.bow ??
@@ -770,6 +1112,35 @@ export default function App() {
                   range={
                     config.compositeValueRanges?.bow ?? config.valueRanges.shape
                   }
+                  step={100000}
+                  locked={valueLocks.compositeBow}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      compositeBow: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        compositeValueRanges: {
+                          primary:
+                            prev.compositeValueRanges?.primary ??
+                            prev.valueRanges.shape,
+                          bow: {
+                            min:
+                              prev.compositeValueRanges?.bow.min ??
+                              prev.valueRanges.shape.min,
+                            max:
+                              prev.compositeValueRanges?.bow.min ??
+                              prev.valueRanges.shape.min,
+                          },
+                          line:
+                            prev.compositeValueRanges?.line ??
+                            prev.valueRanges.shape,
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -777,10 +1148,11 @@ export default function App() {
                         primary:
                           prev.compositeValueRanges?.primary ??
                           prev.valueRanges.shape,
-                        bow: updateRangeI32(
+                        bow: applyLockedRangeI32(
                           prev.compositeValueRanges?.bow ??
                             prev.valueRanges.shape,
                           next,
+                          valueLocks.compositeBow,
                         ),
                         line:
                           prev.compositeValueRanges?.line ??
@@ -796,6 +1168,35 @@ export default function App() {
                     config.compositeValueRanges?.line ??
                     config.valueRanges.shape
                   }
+                  step={100000}
+                  locked={valueLocks.compositeLine}
+                  onLockedChange={(locked) => {
+                    setValueLocks((prev) => ({
+                      ...prev,
+                      compositeLine: locked,
+                    }));
+                    if (locked) {
+                      setConfig((prev) => ({
+                        ...prev,
+                        compositeValueRanges: {
+                          primary:
+                            prev.compositeValueRanges?.primary ??
+                            prev.valueRanges.shape,
+                          bow:
+                            prev.compositeValueRanges?.bow ??
+                            prev.valueRanges.shape,
+                          line: {
+                            min:
+                              prev.compositeValueRanges?.line.min ??
+                              prev.valueRanges.shape.min,
+                            max:
+                              prev.compositeValueRanges?.line.min ??
+                              prev.valueRanges.shape.min,
+                          },
+                        },
+                      }));
+                    }
+                  }}
                   onChange={(next) => {
                     setConfig((prev) => ({
                       ...prev,
@@ -806,10 +1207,11 @@ export default function App() {
                         bow:
                           prev.compositeValueRanges?.bow ??
                           prev.valueRanges.shape,
-                        line: updateRangeI32(
+                        line: applyLockedRangeI32(
                           prev.compositeValueRanges?.line ??
                             prev.valueRanges.shape,
                           next,
+                          valueLocks.compositeLine,
                         ),
                       },
                     }));
@@ -821,12 +1223,33 @@ export default function App() {
               <RangeInput
                 label="Shape value"
                 range={config.valueRanges.shape}
+                step={100000}
+                locked={valueLocks.shape}
+                onLockedChange={(locked) => {
+                  setValueLocks((prev) => ({ ...prev, shape: locked }));
+                  if (locked) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      valueRanges: {
+                        ...prev.valueRanges,
+                        shape: {
+                          min: prev.valueRanges.shape.min,
+                          max: prev.valueRanges.shape.min,
+                        },
+                      },
+                    }));
+                  }
+                }}
                 onChange={(next) => {
                   setConfig((prev) => ({
                     ...prev,
                     valueRanges: {
                       ...prev.valueRanges,
-                      shape: updateRangeI32(prev.valueRanges.shape, next),
+                      shape: applyLockedRangeI32(
+                        prev.valueRanges.shape,
+                        next,
+                        valueLocks.shape,
+                      ),
                     },
                   }));
                 }}
@@ -836,14 +1259,32 @@ export default function App() {
             <RangeInput
               label="Background value"
               range={config.valueRanges.background}
+              step={100000}
+              locked={valueLocks.background}
+              onLockedChange={(locked) => {
+                setValueLocks((prev) => ({ ...prev, background: locked }));
+                if (locked) {
+                  setConfig((prev) => ({
+                    ...prev,
+                    valueRanges: {
+                      ...prev.valueRanges,
+                      background: {
+                        min: prev.valueRanges.background.min,
+                        max: prev.valueRanges.background.min,
+                      },
+                    },
+                  }));
+                }
+              }}
               onChange={(next) => {
                 setConfig((prev) => ({
                   ...prev,
                   valueRanges: {
                     ...prev.valueRanges,
-                    background: updateRangeI32(
+                    background: applyLockedRangeI32(
                       prev.valueRanges.background,
                       next,
+                      valueLocks.background,
                     ),
                   },
                 }));
@@ -853,12 +1294,33 @@ export default function App() {
             <RangeInput
               label="Vail value"
               range={config.valueRanges.vail}
+              step={100000}
+              locked={valueLocks.vail}
+              onLockedChange={(locked) => {
+                setValueLocks((prev) => ({ ...prev, vail: locked }));
+                if (locked) {
+                  setConfig((prev) => ({
+                    ...prev,
+                    valueRanges: {
+                      ...prev.valueRanges,
+                      vail: {
+                        min: prev.valueRanges.vail.min,
+                        max: prev.valueRanges.vail.min,
+                      },
+                    },
+                  }));
+                }
+              }}
               onChange={(next) => {
                 setConfig((prev) => ({
                   ...prev,
                   valueRanges: {
                     ...prev.valueRanges,
-                    vail: updateRangeI32(prev.valueRanges.vail, next),
+                    vail: applyLockedRangeI32(
+                      prev.valueRanges.vail,
+                      next,
+                      valueLocks.vail,
+                    ),
                   },
                 }));
               }}
@@ -902,10 +1364,27 @@ export default function App() {
             <RangeInput
               label="Count"
               range={config.countRange}
+              locked={valueLocks.countRange}
+              onLockedChange={(locked) => {
+                setValueLocks((prev) => ({ ...prev, countRange: locked }));
+                if (locked) {
+                  setConfig((prev) => ({
+                    ...prev,
+                    countRange: {
+                      min: prev.countRange.min,
+                      max: prev.countRange.min,
+                    },
+                  }));
+                }
+              }}
               onChange={(next) => {
                 setConfig((prev) => ({
                   ...prev,
-                  countRange: updateRangeU32(prev.countRange, next),
+                  countRange: applyLockedRange(
+                    prev.countRange,
+                    next,
+                    valueLocks.countRange,
+                  ),
                 }));
               }}
               integer
@@ -913,10 +1392,28 @@ export default function App() {
             <RangeInput
               label="Spacing"
               range={config.spacingRange}
+              step={1}
+              locked={valueLocks.spacingRange}
+              onLockedChange={(locked) => {
+                setValueLocks((prev) => ({ ...prev, spacingRange: locked }));
+                if (locked) {
+                  setConfig((prev) => ({
+                    ...prev,
+                    spacingRange: {
+                      min: prev.spacingRange.min,
+                      max: prev.spacingRange.min,
+                    },
+                  }));
+                }
+              }}
               onChange={(next) => {
                 setConfig((prev) => ({
                   ...prev,
-                  spacingRange: updateRange(prev.spacingRange, next),
+                  spacingRange: applyLockedRange(
+                    prev.spacingRange,
+                    next,
+                    valueLocks.spacingRange,
+                  ),
                 }));
               }}
             />
@@ -941,16 +1438,42 @@ export default function App() {
                 range={
                   config.compositeCountRanges?.primary ?? { min: 1, max: 1 }
                 }
+                locked={valueLocks.compositeCountPrimary}
+                onLockedChange={(locked) => {
+                  setValueLocks((prev) => ({
+                    ...prev,
+                    compositeCountPrimary: locked,
+                  }));
+                  if (locked) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeCountRanges: {
+                        primary: {
+                          min:
+                            prev.compositeCountRanges?.primary.min ??
+                            prev.countRange.min,
+                          max:
+                            prev.compositeCountRanges?.primary.min ??
+                            prev.countRange.min,
+                        },
+                        bow: prev.compositeCountRanges?.bow ?? prev.countRange,
+                        line:
+                          prev.compositeCountRanges?.line ?? prev.countRange,
+                      },
+                    }));
+                  }
+                }}
                 onChange={(next) => {
                   setConfig((prev) => ({
                     ...prev,
                     compositeCountRanges: {
-                      primary: updateRangeU32(
+                      primary: applyLockedRange(
                         prev.compositeCountRanges?.primary ?? {
                           min: 1,
                           max: 1,
                         },
                         next,
+                        valueLocks.compositeCountPrimary,
                       ),
                       bow: prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
                       line: prev.compositeCountRanges?.line ?? {
@@ -965,6 +1488,32 @@ export default function App() {
               <RangeInput
                 label="Bow count"
                 range={config.compositeCountRanges?.bow ?? { min: 1, max: 1 }}
+                locked={valueLocks.compositeCountBow}
+                onLockedChange={(locked) => {
+                  setValueLocks((prev) => ({
+                    ...prev,
+                    compositeCountBow: locked,
+                  }));
+                  if (locked) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeCountRanges: {
+                        primary:
+                          prev.compositeCountRanges?.primary ?? prev.countRange,
+                        bow: {
+                          min:
+                            prev.compositeCountRanges?.bow.min ??
+                            prev.countRange.min,
+                          max:
+                            prev.compositeCountRanges?.bow.min ??
+                            prev.countRange.min,
+                        },
+                        line:
+                          prev.compositeCountRanges?.line ?? prev.countRange,
+                      },
+                    }));
+                  }
+                }}
                 onChange={(next) => {
                   setConfig((prev) => ({
                     ...prev,
@@ -973,9 +1522,10 @@ export default function App() {
                         min: 1,
                         max: 1,
                       },
-                      bow: updateRangeU32(
+                      bow: applyLockedRange(
                         prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
                         next,
+                        valueLocks.compositeCountBow,
                       ),
                       line: prev.compositeCountRanges?.line ?? {
                         min: 1,
@@ -989,6 +1539,31 @@ export default function App() {
               <RangeInput
                 label="Line count"
                 range={config.compositeCountRanges?.line ?? { min: 1, max: 1 }}
+                locked={valueLocks.compositeCountLine}
+                onLockedChange={(locked) => {
+                  setValueLocks((prev) => ({
+                    ...prev,
+                    compositeCountLine: locked,
+                  }));
+                  if (locked) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      compositeCountRanges: {
+                        primary:
+                          prev.compositeCountRanges?.primary ?? prev.countRange,
+                        bow: prev.compositeCountRanges?.bow ?? prev.countRange,
+                        line: {
+                          min:
+                            prev.compositeCountRanges?.line.min ??
+                            prev.countRange.min,
+                          max:
+                            prev.compositeCountRanges?.line.min ??
+                            prev.countRange.min,
+                        },
+                      },
+                    }));
+                  }
+                }}
                 onChange={(next) => {
                   setConfig((prev) => ({
                     ...prev,
@@ -998,9 +1573,10 @@ export default function App() {
                         max: 1,
                       },
                       bow: prev.compositeCountRanges?.bow ?? { min: 1, max: 1 },
-                      line: updateRangeU32(
+                      line: applyLockedRange(
                         prev.compositeCountRanges?.line ?? { min: 1, max: 1 },
                         next,
+                        valueLocks.compositeCountLine,
                       ),
                     },
                   }));
@@ -1326,27 +1902,48 @@ function RangeInput({
   range,
   onChange,
   integer = false,
+  step,
+  locked,
+  onLockedChange,
 }: {
   label: string;
   range: RangeF32 | RangeI32 | RangeU32;
   onChange: (next: { min?: number; max?: number }) => void;
   integer?: boolean;
+  step?: number;
+  locked?: boolean;
+  onLockedChange?: (next: boolean) => void;
 }) {
   const invalid = range.min > range.max;
-  const step = integer ? 1 : 0.1;
+  const stepValue = step ?? (integer ? 1 : 0.1);
   const parseValue = (value: string) => {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return 0;
     return integer ? Math.round(parsed) : parsed;
   };
   return (
-    <div className={`field range ${invalid ? "invalid" : ""}`}>
+    <div
+      className={`field range ${invalid ? "invalid" : ""} ${
+        locked ? "range--locked" : ""
+      }`}
+    >
       <span>{label}</span>
       <div className="range-row">
+        {onLockedChange && (
+          <input
+            className="range-lock"
+            type="checkbox"
+            checked={Boolean(locked)}
+            title="Lock min/max"
+            onChange={(event) => {
+              onLockedChange(event.target.checked);
+            }}
+          />
+        )}
         <input
           type="number"
           value={range.min}
-          step={step}
+          step={stepValue}
           onChange={(event) => {
             onChange({ min: parseValue(event.target.value) });
           }}
@@ -1355,7 +1952,8 @@ function RangeInput({
         <input
           type="number"
           value={range.max}
-          step={step}
+          step={stepValue}
+          disabled={Boolean(locked)}
           onChange={(event) => {
             onChange({ max: parseValue(event.target.value) });
           }}

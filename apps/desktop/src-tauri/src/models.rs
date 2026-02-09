@@ -10,7 +10,7 @@ pub enum ShapeType {
     Composite,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PositionMode {
     CenterFixed,

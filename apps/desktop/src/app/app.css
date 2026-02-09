@@ -59,9 +59,24 @@
 
 .range-row {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: auto 1fr auto 1fr;
   gap: 0.5rem;
   align-items: center;
+}
+
+.range-lock {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-right: 0.5rem;
+  transform: scale(1.35);
+  transform-origin: left center;
+}
+
+.range-row input:disabled {
+  background: #efefef;
+  color: #888;
+  border-color: #ccc;
+  cursor: not-allowed;
 }
 
 .radio-row {
