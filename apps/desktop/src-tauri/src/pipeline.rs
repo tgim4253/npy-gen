@@ -611,6 +611,11 @@ fn distance_bow(
     let center_angle = rotation_deg.to_radians();
     let half_span = arc_deg.to_radians().abs() * 0.5;
     let delta = angle_diff(angle, center_angle);
+    let span = half_span.max(0.0001);
+    let taper = 1.0 - (delta.abs().min(span) / span);
+    let taper = taper.clamp(0.0, 1.0);
+    let min_factor = 0.2;
+    let thickness_at = (t * (min_factor + (1.0 - min_factor) * taper)).max(1.0);
 
     let distance_to_curve = if delta.abs() <= half_span {
         (dist - r).abs()
@@ -627,7 +632,7 @@ fn distance_bow(
         (ex * ex + ey * ey).sqrt()
     };
 
-    (t * 0.5) - distance_to_curve
+    (thickness_at * 0.5) - distance_to_curve
 }
 
 fn boundary_weight(distance: f32, boundary: BoundaryConfig) -> f32 {
