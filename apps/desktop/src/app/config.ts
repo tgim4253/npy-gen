@@ -169,12 +169,20 @@ export const examplePresets: Preset[] = [
     config: {
       ...defaultConfig,
       shapeType: "bow",
-      countRange: { min: 1, max: 1 },
+      countRange: { min: 1, max: 2 },
       boundary: { function: "logistic", steepness: 5 },
-      valueRanges: {
-        shape: { min: -160000, max: -160000 },
-        background: { min: 160000, max: 160000 },
-        vail: { min: 0, max: 0 },
+      positionRange: {
+        x: { min: -20, max: 0 },
+        y: { min: -20, max: 0 },
+      },
+      shapeRanges: {
+        ...defaultConfig.shapeRanges,
+        bow: {
+          radius: { min: 20, max: 20 },
+          arcDeg: { min: 90, max: 220 },
+          thickness: { min: 3, max: 9 },
+          rotationDeg: { min: 0, max: 360 },
+        },
       },
     },
   },

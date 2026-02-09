@@ -390,10 +390,12 @@ fn sample_instances_for_shape(
     let extent = shape_extent_from_ranges(config, shape_type);
     let position_extent = position_extent_for_shape(config, shape_type, extent);
     let align_angle = count > 1;
-    let jitter_amount = if config.position_mode == PositionMode::RandomInRange && count > 1 {
-        5.0
+    let (jitter_min, jitter_max) = if shape_type == ShapeType::Bow && count > 1 {
+        (0.0, 0.0)
+    } else if config.position_mode == PositionMode::RandomInRange && count > 1 {
+        (0.0, 5.0)
     } else {
-        0.0
+        (0.0, 0.0)
     };
     let shared_params = if shape_type == ShapeType::Bow && count > 1 {
         Some(sample_shape_params(config, rng, shape_type))
@@ -408,7 +410,11 @@ fn sample_instances_for_shape(
             sample_base_center(config, rng, position_extent, direction_deg);
         let direction = direction_unit(direction_deg.to_radians());
 
-        let centers = build_centers(base_center, direction, spacing);
+        let mut centers = build_centers(base_center, direction, spacing);
+        if shape_type == ShapeType::Bow && count > 1 {
+            centers =
+                spread_bow_centers(&centers, rng, direction_deg, 5.0, 10.0);
+        }
         if centers_fit(&centers, config.image_size, position_extent) {
             let instances = centers
                 .iter()
@@ -437,10 +443,11 @@ fn sample_instances_for_shape(
                         }
                     }
                     ShapeInstance {
-                        center: jitter_center(
+                        center: jitter_center_range(
                             *center,
                             rng,
-                            jitter_amount,
+                            jitter_min,
+                            jitter_max,
                             config.image_size,
                             extent,
                         ),
@@ -456,10 +463,15 @@ fn sample_instances_for_shape(
     let base_center =
         sample_base_center(config, rng, position_extent, direction_deg);
     let direction = direction_unit(direction_deg.to_radians());
-    let centers = build_centers(base_center, direction, spacing)
-        .into_iter()
-        .map(|point| clamp_point(point, config.image_size, position_extent))
-        .collect::<Vec<_>>();
+        let mut centers = build_centers(base_center, direction, spacing);
+        if shape_type == ShapeType::Bow && count > 1 {
+            centers =
+                spread_bow_centers(&centers, rng, direction_deg, 5.0, 10.0);
+        }
+        let centers = centers
+            .into_iter()
+            .map(|point| clamp_point(point, config.image_size, position_extent))
+            .collect::<Vec<_>>();
     let instances = centers
         .iter()
         .map(|center| {
@@ -486,10 +498,11 @@ fn sample_instances_for_shape(
                 }
             }
             ShapeInstance {
-                center: jitter_center(
+                center: jitter_center_range(
                     *center,
                     rng,
-                    jitter_amount,
+                    jitter_min,
+                    jitter_max,
                     config.image_size,
                     extent,
                 ),
@@ -876,6 +889,70 @@ fn jitter_center(
         x: clamp_value(center.x + jitter_x, min_x, max_x),
         y: clamp_value(center.y + jitter_y, min_y, max_y),
     }
+}
+
+fn jitter_center_range(
+    center: Point,
+    rng: &mut StdRng,
+    min_offset: f32,
+    max_offset: f32,
+    image_size: ImageSize,
+    extent: f32,
+) -> Point {
+    if max_offset <= 0.0 {
+        return center;
+    }
+    let (min_x, max_x) =
+        clamp_range(extent, image_size.width as f32 - 1.0 - extent);
+    let (min_y, max_y) =
+        clamp_range(extent, image_size.height as f32 - 1.0 - extent);
+    let jitter = |rng: &mut StdRng| {
+        if min_offset <= 0.0 {
+            rng.gen_range(-max_offset..=max_offset)
+        } else {
+            let magnitude = rng.gen_range(min_offset..=max_offset);
+            if rng.gen_bool(0.5) {
+                magnitude
+            } else {
+                -magnitude
+            }
+        }
+    };
+    let jitter_x = jitter(rng);
+    let jitter_y = jitter(rng);
+    Point {
+        x: clamp_value(center.x + jitter_x, min_x, max_x),
+        y: clamp_value(center.y + jitter_y, min_y, max_y),
+    }
+}
+
+fn spread_bow_centers(
+    centers: &[Point],
+    rng: &mut StdRng,
+    direction_deg: f32,
+    min_offset: f32,
+    max_offset: f32,
+) -> Vec<Point> {
+    if centers.len() <= 1 || max_offset <= 0.0 {
+        return centers.to_vec();
+    }
+    let perpendicular =
+        direction_unit((direction_deg + 90.0).to_radians());
+    let mut out = Vec::with_capacity(centers.len());
+    for (index, center) in centers.iter().enumerate() {
+        let sign = if index % 2 == 0 { 1.0 } else { -1.0 };
+        let magnitude = if min_offset <= 0.0 {
+            rng.gen_range(0.0..=max_offset)
+        } else {
+            rng.gen_range(min_offset..=max_offset)
+        };
+        let offset = magnitude * sign;
+        out.push(Point {
+            x: center.x + perpendicular.x * offset,
+            y: center.y + perpendicular.y * offset,
+        });
+    }
+    out
 }
 
 fn build_centers(base: Point, direction: Point, spacing: &[f32]) -> Vec<Point> {
