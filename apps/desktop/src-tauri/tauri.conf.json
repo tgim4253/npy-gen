@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "NPY Generator",
+        "title": "NPYGenerator",
         "width": 900,
         "height": 640
       }

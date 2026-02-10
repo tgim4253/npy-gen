@@ -9,18 +9,14 @@ use chrono::Local;
 use image::{DynamicImage, ImageBuffer, ImageFormat, Luma};
 use ndarray::Array2;
 use ndarray_npy::write_npy;
-use rand::{rngs::StdRng, Rng, SeedableRng};
 
 use crate::{
     errors::NpyPipelineError,
     models::{
-        BoundaryConfig, BoundaryFunction, DirectionMode, GeneratorConfig,
-        ImageSize, ManifestRecord, Point, PositionMode, RangeF32, RangeI32,
-        RangeU32, SampleMeta, ShapeInstance, ShapeParams, ShapeType,
+        BoundaryConfig, BoundaryFunction, GeneratorConfig, ImageSize,
+        ManifestRecord, Point, SampleMeta, ShapeInstance, ShapeParams,
     },
 };
-
-const MAX_ATTEMPTS: u32 = 30;
 
 pub struct SampleOutput {
     pub array: Array2<i32>,
@@ -31,8 +27,7 @@ pub fn generate_preview(
     config: GeneratorConfig,
 ) -> Result<crate::models::PreviewResponse, NpyPipelineError> {
     validate_config(&config)?;
-    let seed = config.seed.unwrap_or_else(random_seed);
-    let sample = generate_sample(&config, seed)?;
+    let sample = generate_sample(&config)?;
     let (min_val, max_val) = preview_min_max(&sample.meta);
     let png_base64 = encode_preview_base64(&sample.array, min_val, max_val)?;
     let raw_values_base64 = encode_raw_values_base64(&sample.array);
@@ -59,7 +54,8 @@ pub fn generate_and_save(
 
     ensure_dir(&output_dir)?;
     let run_dir = create_run_dir(&output_dir)?;
-    create_shape_dirs(&run_dir)?;
+    let samples_dir = run_dir.join("samples");
+    ensure_dir(&samples_dir)?;
 
     let manifest_path = run_dir.join("manifest.jsonl");
     let mut manifest = OpenOptions::new()
@@ -71,26 +67,12 @@ pub fn generate_and_save(
             source,
         })?;
 
-    let seed = config.seed.unwrap_or_else(random_seed);
-    let mut root_rng = StdRng::seed_from_u64(seed);
     let preset_safe = preset_name.as_ref().map(|name| sanitize_name(name));
-    let output_shape = if config.composite_mode {
-        ShapeType::Composite
-    } else {
-        config.shape_type
-    };
 
     for index in 0..count {
-        let sample_seed = root_rng.gen::<u64>();
-        let sample = generate_sample(&config, sample_seed)?;
-        let file_name = format_file_name(
-            output_shape,
-            preset_safe.as_deref(),
-            sample_seed,
-            index + 1,
-        );
-        let shape_dir = run_dir.join(shape_dir_name(output_shape));
-        let file_path = shape_dir.join(format!("{file_name}.npy"));
+        let sample = generate_sample(&config)?;
+        let file_name = format_file_name(preset_safe.as_deref(), index + 1);
+        let file_path = samples_dir.join(format!("{file_name}.npy"));
 
         write_npy(&file_path, &sample.array).map_err(|source| {
             NpyPipelineError::WriteNpy { path: file_path.clone(), source }
@@ -98,7 +80,7 @@ pub fn generate_and_save(
 
         if save_png {
             let (min_val, max_val) = preview_min_max(&sample.meta);
-            let png_path = shape_dir.join(format!("{file_name}.png"));
+            let png_path = samples_dir.join(format!("{file_name}.png"));
             write_preview_png(&sample.array, &png_path, min_val, max_val)?;
         }
 
@@ -108,9 +90,7 @@ pub fn generate_and_save(
                 .unwrap_or(&file_path)
                 .to_string_lossy()
                 .to_string(),
-            shape_type: output_shape,
             preset_name: preset_name.clone(),
-            seed: sample_seed,
             index: index + 1,
             meta: sample.meta,
         };
@@ -138,393 +118,101 @@ fn validate_config(config: &GeneratorConfig) -> Result<(), NpyPipelineError> {
         });
     }
 
-    validate_range_non_negative(
-        config.shape_ranges.circle.radius,
-        "circle.radius",
-    )?;
-    validate_range_non_negative(config.shape_ranges.ellipse.rx, "ellipse.rx")?;
-    validate_range_non_negative(config.shape_ranges.ellipse.ry, "ellipse.ry")?;
-    validate_range_f32(
-        config.shape_ranges.ellipse.rotation_deg,
-        "ellipse.rotation",
-    )?;
-    validate_range_non_negative(
-        config.shape_ranges.line.length,
-        "line.length",
-    )?;
-    validate_range_non_negative(
-        config.shape_ranges.line.thickness,
-        "line.thickness",
-    )?;
-    validate_range_f32(config.shape_ranges.line.angle_deg, "line.angle")?;
-    validate_range_non_negative(config.shape_ranges.bow.radius, "bow.radius")?;
-    validate_range_non_negative(config.shape_ranges.bow.arc_deg, "bow.arc")?;
-    validate_range_non_negative(
-        config.shape_ranges.bow.thickness,
-        "bow.thickness",
-    )?;
-    validate_range_f32(config.shape_ranges.bow.rotation_deg, "bow.rotation")?;
-
-    validate_range_f32(config.position_range.x, "position.x")?;
-    validate_range_f32(config.position_range.y, "position.y")?;
-    validate_range_i32(config.value_ranges.shape, "value.shape")?;
-    validate_range_i32(config.value_ranges.background, "value.background")?;
-    validate_range_i32(config.value_ranges.vail, "value.vail")?;
-    validate_range_non_negative(config.spacing_range, "spacing")?;
-
-    if config.count_range.min == 0
-        || config.count_range.min > config.count_range.max
-    {
-        return Err(NpyPipelineError::InvalidCountRange {
-            min: config.count_range.min,
-            max: config.count_range.max,
-        });
-    }
-
-    if !config.boundary.steepness.is_finite()
-        || config.boundary.steepness <= 0.0
+    if !config.boundary.steepness.is_finite() || config.boundary.steepness <= 0.0
     {
         return Err(NpyPipelineError::InvalidValue {
             value: config.boundary.steepness,
         });
     }
 
+    for shape in &config.shapes {
+        validate_shape(shape)?;
+    }
+
     Ok(())
 }
 
-fn validate_range_f32(
-    range: RangeF32,
-    field: &'static str,
-) -> Result<(), NpyPipelineError> {
-    if !range.min.is_finite() || !range.max.is_finite() || range.min > range.max
-    {
-        return Err(NpyPipelineError::InvalidRange {
-            field,
-            min: range.min,
-            max: range.max,
-        });
+fn validate_shape(shape: &ShapeInstance) -> Result<(), NpyPipelineError> {
+    if !shape.center.x.is_finite() || !shape.center.y.is_finite() {
+        return Err(NpyPipelineError::InvalidValue { value: shape.center.x });
+    }
+    match shape.params {
+        ShapeParams::Circle { radius } => validate_positive(radius),
+        ShapeParams::Ellipse { rx, ry, rotation_deg } => {
+            validate_positive(rx)?;
+            validate_positive(ry)?;
+            validate_finite(rotation_deg)?;
+            Ok(())
+        }
+        ShapeParams::Line { thickness, angle_deg } => {
+            validate_positive(thickness)?;
+            validate_finite(angle_deg)?;
+            Ok(())
+        }
+        ShapeParams::Bow { radius, arc_deg, thickness, rotation_deg } => {
+            validate_positive(radius)?;
+            validate_positive(arc_deg)?;
+            validate_positive(thickness)?;
+            validate_finite(rotation_deg)?;
+            Ok(())
+        }
+    }
+}
+
+fn validate_positive(value: f32) -> Result<(), NpyPipelineError> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(NpyPipelineError::InvalidValue { value });
     }
     Ok(())
 }
 
-fn validate_range_non_negative(
-    range: RangeF32,
-    field: &'static str,
-) -> Result<(), NpyPipelineError> {
-    validate_range_f32(range, field)?;
-    if range.min < 0.0 || range.max < 0.0 {
-        return Err(NpyPipelineError::InvalidRange {
-            field,
-            min: range.min,
-            max: range.max,
-        });
-    }
-    Ok(())
-}
-
-fn validate_range_i32(
-    range: RangeI32,
-    field: &'static str,
-) -> Result<(), NpyPipelineError> {
-    if range.min > range.max {
-        return Err(NpyPipelineError::InvalidRange {
-            field,
-            min: range.min as f32,
-            max: range.max as f32,
-        });
+fn validate_finite(value: f32) -> Result<(), NpyPipelineError> {
+    if !value.is_finite() {
+        return Err(NpyPipelineError::InvalidValue { value });
     }
     Ok(())
 }
 
 fn generate_sample(
     config: &GeneratorConfig,
-    seed: u64,
 ) -> Result<SampleOutput, NpyPipelineError> {
-    let mut rng = StdRng::seed_from_u64(seed);
-
-    let background_value =
-        sample_range_i32(&mut rng, config.value_ranges.background);
-    let vail_value = sample_range_i32(&mut rng, config.value_ranges.vail);
-
     let height = config.image_size.height as usize;
     let width = config.image_size.width as usize;
-    let mut feature_base =
-        Array2::<f32>::from_elem((height, width), background_value as f32);
+    let mut canvas =
+        Array2::<f32>::from_elem((height, width), config.vail_value as f32);
 
-    if config.composite_mode {
-        let instances = sample_composite_instances(config, &mut rng)?;
-
-        let mut composite_value =
-            Array2::<f32>::from_elem((height, width), f32::NEG_INFINITY);
-        let mut union_distance =
-            Array2::<f32>::from_elem((height, width), f32::NEG_INFINITY);
-
-        for y in 0..height {
-            for x in 0..width {
-                let point = Point { x: x as f32 + 0.5, y: y as f32 + 0.5 };
-                let mut max_value = f32::NEG_INFINITY;
-                let mut max_distance = f32::NEG_INFINITY;
-                for instance in &instances {
-                    let distance = signed_distance(instance, point);
-                    if distance > max_distance {
-                        max_distance = distance;
-                    }
-                    if distance >= 0.0 {
-                        let value = instance.value as f32;
-                        if value > max_value {
-                            max_value = value;
-                        }
-                    }
-                }
-                composite_value[(y, x)] = max_value;
-                union_distance[(y, x)] = max_distance;
-            }
-        }
-
-        let mut array = Array2::<i32>::zeros((height, width));
-        let vail = vail_value as f32;
-        let background = background_value as f32;
-        for y in 0..height {
-            for x in 0..width {
-                let base = composite_value[(y, x)];
-                let base = if base.is_finite() { base } else { background };
-                let distance = union_distance[(y, x)];
-                let weight = if distance.is_finite() {
-                    boundary_weight(distance, config.boundary).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let blended = background + (base - background) * weight;
-                let value = (blended + vail) * 0.5;
-                array[(y, x)] = value.round() as i32;
-            }
-        }
-
-        return Ok(SampleOutput {
-            array,
-            meta: SampleMeta {
-                seed,
-                shape_type: ShapeType::Composite,
-                instances,
-                background_value,
-                vail_value,
-                boundary: config.boundary,
-                spacing: Vec::new(),
-                direction_deg: 0.0,
-                image_size: config.image_size,
-            },
-        });
-    }
-
-    let count = sample_range_u32(&mut rng, config.count_range);
-    let spacing = sample_spacing(&mut rng, count, config.spacing_range);
-    let direction_deg = sample_direction_deg(&mut rng, config.direction_mode);
-
-    let (instances, _centers) =
-        sample_instances(config, &mut rng, count, &spacing, direction_deg)?;
-
-    for instance in &instances {
-        apply_instance_max(
-            &mut feature_base,
-            instance,
-            config.image_size,
-            config.boundary,
-            background_value,
-        );
+    for shape in &config.shapes {
+        apply_instance_over(&mut canvas, shape, config.image_size, config.boundary);
     }
 
     let mut array = Array2::<i32>::zeros((height, width));
-    let vail = vail_value as f32;
     for y in 0..height {
         for x in 0..width {
-            let base = feature_base[(y, x)];
-            let value = (base + vail) * 0.5;
-            array[(y, x)] = value.round() as i32;
+            array[(y, x)] = canvas[(y, x)].round() as i32;
         }
     }
 
     Ok(SampleOutput {
         array,
         meta: SampleMeta {
-            seed,
-            shape_type: config.shape_type,
-            instances,
-            background_value,
-            vail_value,
+            shapes: config.shapes.clone(),
+            vail_value: config.vail_value,
             boundary: config.boundary,
-            spacing,
-            direction_deg,
             image_size: config.image_size,
         },
     })
 }
 
-fn sample_instances(
-    config: &GeneratorConfig,
-    rng: &mut StdRng,
-    count: u32,
-    spacing: &[f32],
-    direction_deg: f32,
-) -> Result<(Vec<ShapeInstance>, Vec<Point>), NpyPipelineError> {
-    sample_instances_for_shape(
-        config,
-        rng,
-        config.shape_type,
-        count,
-        spacing,
-        direction_deg,
-        config.value_ranges.shape,
-    )
-}
-
-fn sample_instances_for_shape(
-    config: &GeneratorConfig,
-    rng: &mut StdRng,
-    shape_type: ShapeType,
-    count: u32,
-    spacing: &[f32],
-    direction_deg: f32,
-    value_range: RangeI32,
-) -> Result<(Vec<ShapeInstance>, Vec<Point>), NpyPipelineError> {
-    let mut attempts = 0;
-    let extent = shape_extent_from_ranges(config, shape_type);
-    let position_extent = position_extent_for_shape(config, shape_type, extent);
-    let align_angle = count > 1;
-    let (jitter_min, jitter_max) = if shape_type == ShapeType::Bow && count > 1 {
-        (0.0, 0.0)
-    } else if config.position_mode == PositionMode::RandomInRange && count > 1 {
-        (0.0, 5.0)
-    } else {
-        (0.0, 0.0)
-    };
-    let shared_params = if shape_type == ShapeType::Bow && count > 1 {
-        Some(sample_shape_params(config, rng, shape_type))
-    } else {
-        None
-    };
-
-    while attempts < MAX_ATTEMPTS {
-        attempts += 1;
-
-        let base_center =
-            sample_base_center(config, rng, position_extent, direction_deg);
-        let direction = direction_unit(direction_deg.to_radians());
-
-        let mut centers = build_centers(base_center, direction, spacing);
-        if shape_type == ShapeType::Bow && count > 1 {
-            centers =
-                spread_bow_centers(&centers, rng, direction_deg, 5.0, 10.0);
-        }
-        if centers_fit(&centers, config.image_size, position_extent) {
-            let instances = centers
-                .iter()
-                .map(|center| {
-                    let mut params =
-                        shared_params.clone().unwrap_or_else(|| {
-                            sample_shape_params(config, rng, shape_type)
-                        });
-                    if align_angle {
-                        match &mut params {
-                            ShapeParams::Line { angle_deg, .. } => {
-                                let jitter = rng.gen_range(-20.0..=20.0);
-                                *angle_deg = clamp_angle(
-                                    direction_deg + jitter,
-                                    config.shape_ranges.line.angle_deg,
-                                );
-                            }
-                            ShapeParams::Bow { rotation_deg, .. } => {
-                                let jitter = rng.gen_range(-20.0..=20.0);
-                                *rotation_deg = clamp_angle(
-                                    direction_deg + jitter,
-                                    config.shape_ranges.bow.rotation_deg,
-                                );
-                            }
-                            _ => {}
-                        }
-                    }
-                    ShapeInstance {
-                        center: jitter_center_range(
-                            *center,
-                            rng,
-                            jitter_min,
-                            jitter_max,
-                            config.image_size,
-                            extent,
-                        ),
-                        params,
-                        value: sample_range_i32(rng, value_range),
-                    }
-                })
-                .collect();
-            return Ok((instances, centers));
-        }
-    }
-
-    let base_center =
-        sample_base_center(config, rng, position_extent, direction_deg);
-    let direction = direction_unit(direction_deg.to_radians());
-        let mut centers = build_centers(base_center, direction, spacing);
-        if shape_type == ShapeType::Bow && count > 1 {
-            centers =
-                spread_bow_centers(&centers, rng, direction_deg, 5.0, 10.0);
-        }
-        let centers = centers
-            .into_iter()
-            .map(|point| clamp_point(point, config.image_size, position_extent))
-            .collect::<Vec<_>>();
-    let instances = centers
-        .iter()
-        .map(|center| {
-            let mut params = shared_params.clone().unwrap_or_else(|| {
-                sample_shape_params(config, rng, shape_type)
-            });
-            if align_angle {
-                match &mut params {
-                    ShapeParams::Line { angle_deg, .. } => {
-                        let jitter = rng.gen_range(-20.0..=20.0);
-                        *angle_deg = clamp_angle(
-                            direction_deg + jitter,
-                            config.shape_ranges.line.angle_deg,
-                        );
-                    }
-                    ShapeParams::Bow { rotation_deg, .. } => {
-                        let jitter = rng.gen_range(-20.0..=20.0);
-                        *rotation_deg = clamp_angle(
-                            direction_deg + jitter,
-                            config.shape_ranges.bow.rotation_deg,
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            ShapeInstance {
-                center: jitter_center_range(
-                    *center,
-                    rng,
-                    jitter_min,
-                    jitter_max,
-                    config.image_size,
-                    extent,
-                ),
-                params,
-                value: sample_range_i32(rng, value_range),
-            }
-        })
-        .collect();
-    eprintln!("Sampling failed after {attempts} attempts; clamping to bounds.");
-    Ok((instances, centers))
-}
-
-fn apply_instance_max(
-    feature_base: &mut Array2<f32>,
+fn apply_instance_over(
+    canvas: &mut Array2<f32>,
     instance: &ShapeInstance,
     image_size: ImageSize,
     boundary: BoundaryConfig,
-    background_value: i32,
 ) {
     let height = image_size.height as usize;
     let width = image_size.width as usize;
-    let background = background_value as f32;
+    let background = instance.background_value as f32;
+    let target = instance.value as f32;
 
     for y in 0..height {
         for x in 0..width {
@@ -534,15 +222,14 @@ fn apply_instance_max(
             if weight <= 0.0 {
                 continue;
             }
-            let target = instance.value as f32;
             let candidate = background + (target - background) * weight;
-            let current = feature_base[(y, x)];
+            let current = canvas[(y, x)];
             if target < background {
                 if candidate < current {
-                    feature_base[(y, x)] = candidate;
+                    canvas[(y, x)] = candidate;
                 }
             } else if candidate > current {
-                feature_base[(y, x)] = candidate;
+                canvas[(y, x)] = candidate;
             }
         }
     }
@@ -556,8 +243,8 @@ fn signed_distance(instance: &ShapeInstance, point: Point) -> f32 {
         ShapeParams::Ellipse { rx, ry, rotation_deg } => {
             distance_ellipse(point, instance.center, rx, ry, rotation_deg)
         }
-        ShapeParams::Line { length, thickness, angle_deg, .. } => {
-            distance_line(point, instance.center, length, thickness, angle_deg)
+        ShapeParams::Line { thickness, angle_deg } => {
+            distance_line(point, instance.center, thickness, angle_deg)
         }
         ShapeParams::Bow { radius, arc_deg, thickness, rotation_deg } => {
             distance_bow(
@@ -598,7 +285,6 @@ fn distance_ellipse(
 fn distance_line(
     point: Point,
     center: Point,
-    _length: f32,
     thickness: f32,
     angle_deg: f32,
 ) -> f32 {
@@ -668,361 +354,6 @@ fn boundary_weight(distance: f32, boundary: BoundaryConfig) -> f32 {
         BoundaryFunction::Logistic => {
             1.0 / (1.0 + (-boundary.steepness * distance).exp())
         }
-    }
-}
-
-fn sample_shape_params(
-    config: &GeneratorConfig,
-    rng: &mut StdRng,
-    shape_type: ShapeType,
-) -> ShapeParams {
-    match shape_type {
-        ShapeType::Circle => ShapeParams::Circle {
-            radius: sample_range_f32(rng, config.shape_ranges.circle.radius),
-        },
-        ShapeType::Ellipse => ShapeParams::Ellipse {
-            rx: sample_range_f32(rng, config.shape_ranges.ellipse.rx),
-            ry: sample_range_f32(rng, config.shape_ranges.ellipse.ry),
-            rotation_deg: sample_range_f32(
-                rng,
-                config.shape_ranges.ellipse.rotation_deg,
-            ),
-        },
-        ShapeType::Line => ShapeParams::Line {
-            length: sample_range_f32(rng, config.shape_ranges.line.length),
-            thickness: sample_range_f32(
-                rng,
-                config.shape_ranges.line.thickness,
-            ),
-            angle_deg: sample_range_f32(
-                rng,
-                config.shape_ranges.line.angle_deg,
-            ),
-        },
-        ShapeType::Bow => ShapeParams::Bow {
-            radius: sample_range_f32(rng, config.shape_ranges.bow.radius),
-            arc_deg: sample_range_f32(rng, config.shape_ranges.bow.arc_deg),
-            thickness: sample_range_f32(rng, config.shape_ranges.bow.thickness),
-            rotation_deg: sample_range_f32(
-                rng,
-                config.shape_ranges.bow.rotation_deg,
-            ),
-        },
-        ShapeType::Composite => ShapeParams::Circle {
-            radius: sample_range_f32(rng, config.shape_ranges.circle.radius),
-        },
-    }
-}
-
-fn shape_extent_from_ranges(
-    config: &GeneratorConfig,
-    shape_type: ShapeType,
-) -> f32 {
-    match shape_type {
-        ShapeType::Circle => config.shape_ranges.circle.radius.max.max(1.0),
-        ShapeType::Ellipse => config
-            .shape_ranges
-            .ellipse
-            .rx
-            .max
-            .max(config.shape_ranges.ellipse.ry.max)
-            .max(1.0),
-        ShapeType::Line => {
-            (config.shape_ranges.line.thickness.max * 0.5).max(1.0)
-        }
-        ShapeType::Bow => (config.shape_ranges.bow.radius.max
-            + config.shape_ranges.bow.thickness.max * 0.5)
-            .max(1.0),
-        ShapeType::Composite => config.shape_ranges.circle.radius.max.max(1.0),
-    }
-}
-
-fn composite_value_range(
-    config: &GeneratorConfig,
-    shape_type: ShapeType,
-) -> RangeI32 {
-    if let Some(ranges) = config.composite_value_ranges {
-        return match shape_type {
-            ShapeType::Bow => ranges.bow,
-            ShapeType::Line => ranges.line,
-            ShapeType::Circle | ShapeType::Ellipse | ShapeType::Composite => {
-                ranges.primary
-            }
-        };
-    }
-    config.value_ranges.shape
-}
-
-fn composite_count_range(
-    config: &GeneratorConfig,
-    shape_type: ShapeType,
-) -> RangeU32 {
-    if let Some(ranges) = config.composite_count_ranges {
-        return match shape_type {
-            ShapeType::Bow => ranges.bow,
-            ShapeType::Line => ranges.line,
-            ShapeType::Circle | ShapeType::Ellipse | ShapeType::Composite => {
-                ranges.primary
-            }
-        };
-    }
-    RangeU32 { min: 1, max: 1 }
-}
-
-fn position_extent_for_shape(
-    config: &GeneratorConfig,
-    shape_type: ShapeType,
-    extent: f32,
-) -> f32 {
-    if shape_type == ShapeType::Ellipse {
-        let min_dim =
-            config.image_size.width.min(config.image_size.height) as f32;
-        let max_extent = min_dim * 0.45;
-        return extent.min(max_extent).max(1.0);
-    }
-    extent
-}
-
-fn sample_composite_instances(
-    config: &GeneratorConfig,
-    rng: &mut StdRng,
-) -> Result<Vec<ShapeInstance>, NpyPipelineError> {
-    let primary_shape = match config.shape_type {
-        ShapeType::Circle | ShapeType::Ellipse => config.shape_type,
-        _ => ShapeType::Circle,
-    };
-
-    let mut instances = Vec::new();
-    for shape in [primary_shape, ShapeType::Bow, ShapeType::Line] {
-        let count_range = composite_count_range(config, shape);
-        let count = sample_range_u32(rng, count_range);
-        if count == 0 {
-            continue;
-        }
-        let spacing = sample_spacing(rng, count, config.spacing_range);
-        let direction_deg = sample_direction_deg(rng, config.direction_mode);
-        let value_range = composite_value_range(config, shape);
-        let (shape_instances, _) = sample_instances_for_shape(
-            config,
-            rng,
-            shape,
-            count,
-            &spacing,
-            direction_deg,
-            value_range,
-        )?;
-        instances.extend(shape_instances);
-    }
-
-    Ok(instances)
-}
-
-fn clamp_angle(value: f32, range: RangeF32) -> f32 {
-    if value >= range.min && value <= range.max {
-        return value;
-    }
-    let wrapped_up = value + 360.0;
-    if wrapped_up >= range.min && wrapped_up <= range.max {
-        return wrapped_up;
-    }
-    let wrapped_down = value - 360.0;
-    if wrapped_down >= range.min && wrapped_down <= range.max {
-        return wrapped_down;
-    }
-    if range.min <= range.max {
-        value.clamp(range.min, range.max)
-    } else {
-        range.min
-    }
-}
-
-fn sample_base_center(
-    config: &GeneratorConfig,
-    rng: &mut StdRng,
-    extent: f32,
-    direction_deg: f32,
-) -> Point {
-    let (allowed_min_x, allowed_max_x) =
-        clamp_range(extent, config.image_size.width as f32 - 1.0 - extent);
-    let (allowed_min_y, allowed_max_y) =
-        clamp_range(extent, config.image_size.height as f32 - 1.0 - extent);
-    let center_x = (config.image_size.width as f32 - 1.0) * 0.5;
-    let center_y = (config.image_size.height as f32 - 1.0) * 0.5;
-
-    match config.position_mode {
-        PositionMode::CenterFixed => Point {
-            x: clamp_value(center_x, allowed_min_x, allowed_max_x),
-            y: clamp_value(center_y, allowed_min_y, allowed_max_y),
-        },
-        PositionMode::RandomInRange => {
-            let distance = sample_range_f32(rng, config.position_range.x);
-            let direction = direction_unit(direction_deg.to_radians());
-            let x = clamp_value(
-                center_x + direction.x * distance,
-                allowed_min_x,
-                allowed_max_x,
-            );
-            let y = clamp_value(
-                center_y + direction.y * distance,
-                allowed_min_y,
-                allowed_max_y,
-            );
-            Point { x, y }
-        }
-    }
-}
-
-fn jitter_center_range(
-    center: Point,
-    rng: &mut StdRng,
-    min_offset: f32,
-    max_offset: f32,
-    image_size: ImageSize,
-    extent: f32,
-) -> Point {
-    if max_offset <= 0.0 {
-        return center;
-    }
-    let (min_x, max_x) =
-        clamp_range(extent, image_size.width as f32 - 1.0 - extent);
-    let (min_y, max_y) =
-        clamp_range(extent, image_size.height as f32 - 1.0 - extent);
-    let jitter = |rng: &mut StdRng| {
-        if min_offset <= 0.0 {
-            rng.gen_range(-max_offset..=max_offset)
-        } else {
-            let magnitude = rng.gen_range(min_offset..=max_offset);
-            if rng.gen_bool(0.5) {
-                magnitude
-            } else {
-                -magnitude
-            }
-        }
-    };
-    let jitter_x = jitter(rng);
-    let jitter_y = jitter(rng);
-    Point {
-        x: clamp_value(center.x + jitter_x, min_x, max_x),
-        y: clamp_value(center.y + jitter_y, min_y, max_y),
-    }
-}
-
-fn spread_bow_centers(
-    centers: &[Point],
-    rng: &mut StdRng,
-    direction_deg: f32,
-    min_offset: f32,
-    max_offset: f32,
-) -> Vec<Point> {
-    if centers.len() <= 1 || max_offset <= 0.0 {
-        return centers.to_vec();
-    }
-    let perpendicular =
-        direction_unit((direction_deg + 90.0).to_radians());
-    let mut out = Vec::with_capacity(centers.len());
-    for (index, center) in centers.iter().enumerate() {
-        let sign = if index % 2 == 0 { 1.0 } else { -1.0 };
-        let magnitude = if min_offset <= 0.0 {
-            rng.gen_range(0.0..=max_offset)
-        } else {
-            rng.gen_range(min_offset..=max_offset)
-        };
-        let offset = magnitude * sign;
-        out.push(Point {
-            x: center.x + perpendicular.x * offset,
-            y: center.y + perpendicular.y * offset,
-        });
-    }
-    out
-}
-
-fn build_centers(base: Point, direction: Point, spacing: &[f32]) -> Vec<Point> {
-    let mut centers = Vec::with_capacity(spacing.len() + 1);
-    centers.push(base);
-    let mut current = base;
-    for &dist in spacing {
-        current = Point {
-            x: current.x + direction.x * dist,
-            y: current.y + direction.y * dist,
-        };
-        centers.push(current);
-    }
-    centers
-}
-
-fn centers_fit(centers: &[Point], image_size: ImageSize, extent: f32) -> bool {
-    let (min_x, max_x) =
-        clamp_range(extent, image_size.width as f32 - 1.0 - extent);
-    let (min_y, max_y) =
-        clamp_range(extent, image_size.height as f32 - 1.0 - extent);
-    if min_x > max_x || min_y > max_y {
-        return false;
-    }
-
-    centers.iter().all(|point| {
-        point.x >= min_x
-            && point.x <= max_x
-            && point.y >= min_y
-            && point.y <= max_y
-    })
-}
-
-fn clamp_point(point: Point, image_size: ImageSize, extent: f32) -> Point {
-    let (min_x, max_x) =
-        clamp_range(extent, image_size.width as f32 - 1.0 - extent);
-    let (min_y, max_y) =
-        clamp_range(extent, image_size.height as f32 - 1.0 - extent);
-    Point {
-        x: clamp_value(point.x, min_x, max_x),
-        y: clamp_value(point.y, min_y, max_y),
-    }
-}
-
-fn sample_spacing(rng: &mut StdRng, count: u32, range: RangeF32) -> Vec<f32> {
-    if count <= 1 {
-        return Vec::new();
-    }
-    (0..count - 1).map(|_| sample_range_f32(rng, range)).collect()
-}
-
-fn sample_direction_deg(rng: &mut StdRng, mode: DirectionMode) -> f32 {
-    match mode {
-        DirectionMode::Random => rng.gen_range(0.0..360.0),
-        DirectionMode::Horizontal => 0.0,
-        DirectionMode::Vertical => 90.0,
-        DirectionMode::Diagonal => {
-            let options = [45.0, 135.0, 225.0, 315.0];
-            let index = rng.gen_range(0..options.len());
-            options[index]
-        }
-    }
-}
-
-fn direction_unit(angle_rad: f32) -> Point {
-    Point { x: angle_rad.cos(), y: angle_rad.sin() }
-}
-
-fn sample_range_f32(rng: &mut StdRng, range: RangeF32) -> f32 {
-    if (range.max - range.min).abs() < f32::EPSILON {
-        range.min
-    } else {
-        rng.gen_range(range.min..=range.max)
-    }
-}
-
-fn sample_range_i32(rng: &mut StdRng, range: RangeI32) -> i32 {
-    if range.min == range.max {
-        range.min
-    } else {
-        rng.gen_range(range.min..=range.max)
-    }
-}
-
-fn sample_range_u32(rng: &mut StdRng, range: RangeU32) -> u32 {
-    if range.min == range.max {
-        range.min
-    } else {
-        rng.gen_range(range.min..=range.max)
     }
 }
 
@@ -1102,36 +433,13 @@ fn normalize_to_u8_with_range(
 }
 
 fn preview_min_max(meta: &SampleMeta) -> (i32, i32) {
-    let mut min = meta.background_value.min(meta.vail_value);
-    let mut max = meta.background_value.max(meta.vail_value);
-    if let Some(first) = meta.instances.first() {
-        let mut shape_min = first.value;
-        let mut shape_max = first.value;
-        for instance in &meta.instances {
-            shape_min = shape_min.min(instance.value);
-            shape_max = shape_max.max(instance.value);
-        }
-        min = min.min(shape_min);
-        max = max.max(shape_max);
+    let mut min = meta.vail_value;
+    let mut max = meta.vail_value;
+    for shape in &meta.shapes {
+        min = min.min(shape.value).min(shape.background_value);
+        max = max.max(shape.value).max(shape.background_value);
     }
     (min, max)
-}
-
-fn clamp_range(min: f32, max: f32) -> (f32, f32) {
-    if max >= min {
-        (min, max)
-    } else {
-        let mid = (min + max) * 0.5;
-        (mid, mid)
-    }
-}
-
-fn clamp_value(value: f32, min: f32, max: f32) -> f32 {
-    if min <= max {
-        value.clamp(min, max)
-    } else {
-        min
-    }
 }
 
 fn ensure_dir(path: &Path) -> Result<(), NpyPipelineError> {
@@ -1148,37 +456,9 @@ fn create_run_dir(root: &Path) -> Result<PathBuf, NpyPipelineError> {
     Ok(run_dir)
 }
 
-fn create_shape_dirs(run_dir: &Path) -> Result<(), NpyPipelineError> {
-    for name in ["circle", "ellipse", "line", "bow", "composite"] {
-        ensure_dir(&run_dir.join(name))?;
-    }
-    Ok(())
-}
-
-fn shape_dir_name(shape: ShapeType) -> &'static str {
-    match shape {
-        ShapeType::Circle => "circle",
-        ShapeType::Ellipse => "ellipse",
-        ShapeType::Line => "line",
-        ShapeType::Bow => "bow",
-        ShapeType::Composite => "composite",
-    }
-}
-
-fn format_file_name(
-    shape: ShapeType,
-    preset: Option<&str>,
-    seed: u64,
-    index: u32,
-) -> String {
+fn format_file_name(preset: Option<&str>, index: u32) -> String {
     let preset_part = preset.unwrap_or("default");
-    format!(
-        "{}__{}__seed{}__{:06}",
-        shape_dir_name(shape),
-        preset_part,
-        seed,
-        index
-    )
+    format!("sample__{}__{:06}", preset_part, index)
 }
 
 fn sanitize_name(value: &str) -> String {
@@ -1205,10 +485,6 @@ fn rotate(x: f32, y: f32, angle: f32) -> (f32, f32) {
     (x * cos - y * sin, x * sin + y * cos)
 }
 
-fn random_seed() -> u64 {
-    rand::random()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1229,52 +505,20 @@ mod tests {
     fn rasterize_circle_respects_bounds() {
         let config = GeneratorConfig {
             image_size: ImageSize { width: 64, height: 64 },
-            shape_type: ShapeType::Circle,
-            composite_mode: false,
-            composite_value_ranges: None,
-            composite_count_ranges: None,
-            shape_ranges: crate::models::ShapeRanges {
-                circle: crate::models::CircleRange {
-                    radius: RangeF32 { min: 10.0, max: 10.0 },
-                },
-                ellipse: crate::models::EllipseRange {
-                    rx: RangeF32 { min: 8.0, max: 8.0 },
-                    ry: RangeF32 { min: 5.0, max: 5.0 },
-                    rotation_deg: RangeF32 { min: 0.0, max: 0.0 },
-                },
-                line: crate::models::LineRange {
-                    length: RangeF32 { min: 10.0, max: 10.0 },
-                    thickness: RangeF32 { min: 2.0, max: 2.0 },
-                    angle_deg: RangeF32 { min: 0.0, max: 0.0 },
-                },
-                bow: crate::models::BowRange {
-                    radius: RangeF32 { min: 10.0, max: 10.0 },
-                    arc_deg: RangeF32 { min: 90.0, max: 90.0 },
-                    thickness: RangeF32 { min: 2.0, max: 2.0 },
-                    rotation_deg: RangeF32 { min: 0.0, max: 0.0 },
-                },
-            },
-            position_mode: PositionMode::CenterFixed,
-            position_range: crate::models::PositionRange {
-                x: RangeF32 { min: 32.0, max: 32.0 },
-                y: RangeF32 { min: 32.0, max: 32.0 },
-            },
-            value_ranges: crate::models::ValueRanges {
-                shape: RangeI32 { min: -10, max: -10 },
-                background: RangeI32 { min: 10, max: 10 },
-                vail: RangeI32 { min: 0, max: 0 },
-            },
+            vail_value: 0,
             boundary: BoundaryConfig {
                 function: BoundaryFunction::HardStep,
                 steepness: 6.0,
             },
-            count_range: RangeU32 { min: 1, max: 1 },
-            spacing_range: RangeF32 { min: 0.0, max: 0.0 },
-            direction_mode: DirectionMode::Horizontal,
-            seed: Some(42),
+            shapes: vec![ShapeInstance {
+                center: Point { x: 32.0, y: 32.0 },
+                params: ShapeParams::Circle { radius: 10.0 },
+                value: -10,
+                background_value: 10,
+            }],
         };
 
-        let sample = generate_sample(&config, 42).expect("sample");
+        let sample = generate_sample(&config).expect("sample");
         assert_eq!(sample.array.shape(), &[64, 64]);
     }
 }

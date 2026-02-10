@@ -98,6 +98,61 @@
   cursor: pointer;
 }
 
+.btn.ghost {
+  background: #f7f7f7;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.caption {
+  font-size: 0.8rem;
+  color: #666;
+  margin: 0.25rem 0;
+}
+
+.shape-card {
+  border: 1px solid #eee;
+  padding: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.shape-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.preset-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.preset-select {
+  width: 100%;
+  margin-bottom: 0.5rem;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip {
+  border: 1px solid #ccc;
+  background: #fff;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
 .preview-grid {
   display: flex;
   flex-wrap: wrap;
@@ -124,6 +179,42 @@
 
 .preview-actions {
   margin-top: 0.5rem;
+}
+
+.preview-placeholder {
+  border: 1px dashed #ddd;
+  padding: 0.75rem;
+  color: #666;
+}
+
+.preview-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.badge {
+  border: 1px solid #ddd;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.75rem;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.meta-label {
+  display: block;
+  font-size: 0.75rem;
+  color: #666;
+}
+
+.validation {
+  border: 1px solid #f0c7c7;
+  padding: 0.5rem;
 }
 
 .meta-card pre {
